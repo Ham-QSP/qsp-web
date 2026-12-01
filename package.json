@@ -47,7 +47,7 @@
     "vite": "^6.4.5",
     "vite-plugin-vue-layouts": "^0.11",
     "vite-plugin-vuetify": "^2.0",
-    "vue-router": "^4.4",
+    "vue-router": "^4.6",
     "vue-tsc": "^2.1"
   }
 }
