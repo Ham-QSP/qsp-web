@@ -12,6 +12,6 @@
     "test": "node --test test/*.test.mjs"
   },
   "devDependencies": {
-    "sass": "1.107"
+    "sass": "1.108"
   }
 }
