@@ -16,13 +16,14 @@
 -->
 <script setup lang="ts">
 import {usePreferencesStore} from '@/stores/preferences'
+import {outputLabel} from '@/preferences/audioOutputChoice'
 
 const preferencesStore = usePreferencesStore()
-const {presentOutputs, activeOutputId, labelsAvailable, sinkSupported} = storeToRefs(preferencesStore)
+const {presentOutputs, activeOutputId, knownOutputs, labelsAvailable, permissionDenied, sinkSupported} = storeToRefs(preferencesStore)
 
 const outputItems = computed(() => [
   {title: 'Défaut du système', value: ''},
-  ...presentOutputs.value.map(output => ({title: output.label, value: output.deviceId})),
+  ...presentOutputs.value.map(output => ({title: outputLabel(output, knownOutputs.value), value: output.deviceId})),
 ])
 
 onMounted(() => preferencesStore.refreshDevices())
@@ -52,6 +53,12 @@ onMounted(() => preferencesStore.refreshDevices())
       >
         Autoriser l'accès aux périphériques
       </v-btn>
+      <div
+        v-if="permissionDenied"
+        class="mt-2"
+      >
+        Accès refusé, à autoriser dans les réglages du navigateur.
+      </div>
     </v-alert>
     <v-select
       label="Sortie audio"
@@ -62,6 +69,3 @@ onMounted(() => preferencesStore.refreshDevices())
     />
   </v-card-text>
 </template>
-
-<style scoped lang="sass">
-</style>

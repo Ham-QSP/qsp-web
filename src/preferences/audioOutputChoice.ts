@@ -67,10 +67,20 @@ export function recordChoice(history: string[], deviceId: string): string[] {
   return [deviceId, ...history.filter(id => id !== deviceId)]
 }
 
-/** First chosen output that is the system default or currently present; the system default otherwise. */
-export function pickOutput(history: string[], presentIds: string[]): string {
-  const chosen = history.find(id => id === DEFAULT_OUTPUT_ID || presentIds.includes(id))
+/**
+ * First chosen output that is the system default or currently present; the system default otherwise.
+ * An output that just failed to play (failedId) is skipped, so the pick never lands on it again.
+ */
+export function pickOutput(history: string[], presentIds: string[], failedId?: string): string {
+  const chosen = history.find(id => id === DEFAULT_OUTPUT_ID || (id !== failedId && presentIds.includes(id)))
   return chosen ?? DEFAULT_OUTPUT_ID
+}
+
+/** Name to show for a present output: its own label, else the remembered one, else a generic name. */
+export function outputLabel(output: KnownOutput, known: KnownOutput[]): string {
+  if (output.label !== '') return output.label
+  const remembered = known.find(k => k.deviceId === output.deviceId)?.label
+  return remembered !== undefined && remembered !== '' ? remembered : 'Périphérique audio'
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

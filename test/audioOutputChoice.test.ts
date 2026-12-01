@@ -18,7 +18,7 @@
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  mergeKnownOutputs, parseStoredPreferences, pickOutput, presentOutputs, recordChoice,
+  mergeKnownOutputs, outputLabel, parseStoredPreferences, pickOutput, presentOutputs, recordChoice,
 } from '../src/preferences/audioOutputChoice.ts'
 
 test('the most recently chosen present device is used', () =>
@@ -57,3 +57,15 @@ for (const raw of [null, '', '{', '"x"', '{"version":2,"knownOutputs":[],"output
   test(`unusable stored value ${raw} gives empty preferences`, () =>
     assert.deepEqual(parseStoredPreferences(raw), {knownOutputs: [], outputHistory: []}))
 }
+test('an output that failed is skipped in the pick', () =>
+  assert.equal(pickOutput(['headset', 'speakers', ''], ['speakers', 'headset'], 'headset'), 'speakers'))
+test('a failed output falls back to the system default when nothing else is chosen', () =>
+  assert.equal(pickOutput(['headset'], ['headset'], 'headset'), ''))
+test('excluding the system default id does not exclude the default', () =>
+  assert.equal(pickOutput([''], [], ''), ''))
+test('the label of a present device is shown', () =>
+  assert.equal(outputLabel({deviceId: 'h', label: 'USB headset'}, [{deviceId: 'h', label: 'Old'}]), 'USB headset'))
+test('an empty present label falls back to the remembered name', () =>
+  assert.equal(outputLabel({deviceId: 'h', label: ''}, [{deviceId: 'h', label: 'USB headset'}]), 'USB headset'))
+test('no label anywhere falls back to a generic name', () =>
+  assert.equal(outputLabel({deviceId: 'h', label: ''}, []), 'Périphérique audio'))

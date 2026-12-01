@@ -31,6 +31,8 @@ const STORAGE_KEY = 'qsp:preferences'
 type SinkCapableElement = HTMLMediaElement & { setSinkId(sinkId: string): Promise<void> }
 
 let deviceChangeRegistered = false
+// Bumped on each enumeration; a result older than the latest call is dropped.
+let refreshGeneration = 0
 
 export const usePreferencesStore = defineStore('preferences', {
   state: () => ({
@@ -39,6 +41,9 @@ export const usePreferencesStore = defineStore('preferences', {
     presentOutputs: [] as KnownOutput[],
     activeOutputId: DEFAULT_OUTPUT_ID,
     labelsAvailable: false,
+    permissionDenied: false,
+    // Output that just failed in setSinkId: skipped by the pick until the next devicechange or user choice.
+    failedOutputId: null as string | null,
     sinkSupported: typeof HTMLMediaElement !== 'undefined' && 'setSinkId' in HTMLMediaElement.prototype,
   }),
   actions: {
@@ -53,6 +58,7 @@ export const usePreferencesStore = defineStore('preferences', {
         console.warn('Preferences could not be read', e)
       }
       navigator.mediaDevices.addEventListener('devicechange', () => {
+        this.failedOutputId = null
         void this.refreshDevices()
       })
       await this.refreshDevices()
@@ -69,12 +75,14 @@ export const usePreferencesStore = defineStore('preferences', {
       }
     },
     recompute() {
-      this.activeOutputId = pickOutput(this.outputHistory, this.presentOutputs.map(o => o.deviceId))
+      this.activeOutputId = pickOutput(this.outputHistory, this.presentOutputs.map(o => o.deviceId), this.failedOutputId ?? undefined)
     },
     async refreshDevices(): Promise<void> {
       if (!navigator.mediaDevices) return
       try {
+        const generation = ++refreshGeneration
         const devices = await navigator.mediaDevices.enumerateDevices()
+        if (generation !== refreshGeneration) return
         this.presentOutputs = presentOutputs(devices)
         this.labelsAvailable = this.presentOutputs.some(o => o.label !== '')
         this.knownOutputs = mergeKnownOutputs(this.knownOutputs, this.presentOutputs)
@@ -86,6 +94,7 @@ export const usePreferencesStore = defineStore('preferences', {
       }
     },
     async chooseOutput(deviceId: string): Promise<void> {
+      this.failedOutputId = null
       this.outputHistory = recordChoice(this.outputHistory, deviceId)
       this.save()
       this.recompute()
@@ -96,7 +105,9 @@ export const usePreferencesStore = defineStore('preferences', {
       try {
         const stream = await navigator.mediaDevices.getUserMedia({audio: true})
         stream.getTracks().forEach(track => track.stop())
+        this.permissionDenied = false
       } catch (e) {
+        this.permissionDenied = true
         console.warn('Microphone permission was not granted', e)
         return
       }
@@ -105,14 +116,22 @@ export const usePreferencesStore = defineStore('preferences', {
     async applyOutput(element: HTMLMediaElement): Promise<void> {
       if (!this.sinkSupported) return
       const el = element as SinkCapableElement
+      const outputId = this.activeOutputId
       try {
-        await el.setSinkId(this.activeOutputId)
+        await el.setSinkId(outputId)
       } catch (e) {
-        console.warn('Audio output ' + this.activeOutputId + ' could not be used, falling back to the default', e)
+        console.warn('Audio output ' + outputId + ' could not be used, falling back to the default', e)
         try {
           await el.setSinkId(DEFAULT_OUTPUT_ID)
         } catch (e2) {
           console.warn('Default audio output could not be used', e2)
+        }
+        // The dropdown must show the output in use. The failed id is remembered and skipped by the
+        // pick until the next devicechange or user choice, so the refresh below cannot loop on it.
+        if (outputId !== DEFAULT_OUTPUT_ID && this.activeOutputId === outputId) {
+          this.failedOutputId = outputId
+          this.activeOutputId = DEFAULT_OUTPUT_ID
+          void this.refreshDevices()
         }
       }
     },
