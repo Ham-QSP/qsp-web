@@ -90,6 +90,9 @@ jobs:
       - name: Test qsp-style
         run: yarn workspace @ham-qsp/qsp-style test
 
+      - name: Test qsp-web
+        run: yarn test
+
       - name: Build production bundle
         run: yarn build-only
 
