@@ -131,6 +131,17 @@ function getServerInfo() {
               block
               class="justify-start"
               variant="text"
+              prepend-icon="mdi-tune"
+              text="Préférences"
+              to="/settings/preferences"
+              @click="menu = false"
+            />
+          </v-list-item>
+          <v-list-item>
+            <v-btn
+              block
+              class="justify-start"
+              variant="text"
               prepend-icon="mdi-radio-tower"
               text="Stations"
               to="/settings/station"

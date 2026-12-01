@@ -67,6 +67,13 @@ declare module 'vue-router/auto-routes' {
       { id: ParamValue<false> },
       | never
     >,
+    '/settings/preferences': RouteRecordInfo<
+      '/settings/preferences',
+      '/settings/preferences',
+      Record<never, never>,
+      Record<never, never>,
+      | never
+    >,
     '/settings/profile': RouteRecordInfo<
       '/settings/profile',
       '/settings/profile',
@@ -168,6 +175,12 @@ declare module 'vue-router/auto-routes' {
     'src/pages/settings/admin/users/[id].vue': {
       routes:
         | '/settings/admin/users/[id]'
+      views:
+        | never
+    }
+    'src/pages/settings/preferences.vue': {
+      routes:
+        | '/settings/preferences'
       views:
         | never
     }

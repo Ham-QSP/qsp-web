@@ -1,0 +1,67 @@
+<!--
+    Copyright (C) 2026 Florian MAZEN
+
+    This program is free software: you can redistribute it and/or modify
+    it under the terms of the GNU Affero General Public License as
+    published by the Free Software Foundation, either version 3 of the
+    License, or (at your option) any later version.
+
+    This program is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU Affero General Public License for more details.
+
+    You should have received a copy of the GNU Affero General Public License
+    along with this program.  If not, see <https://www.gnu.org/licenses/>.
+-->
+<script setup lang="ts">
+import {usePreferencesStore} from '@/stores/preferences'
+
+const preferencesStore = usePreferencesStore()
+const {presentOutputs, activeOutputId, labelsAvailable, sinkSupported} = storeToRefs(preferencesStore)
+
+const outputItems = computed(() => [
+  {title: 'Défaut du système', value: ''},
+  ...presentOutputs.value.map(output => ({title: output.label, value: output.deviceId})),
+])
+
+onMounted(() => preferencesStore.refreshDevices())
+</script>
+
+<template>
+  <v-card-title>Préférences</v-card-title>
+  <v-card-text>
+    <v-alert
+      v-if="!sinkSupported"
+      class="mb-4"
+      type="info"
+      variant="tonal"
+      text="Ce navigateur ne permet pas de choisir la sortie audio."
+    />
+    <v-alert
+      v-else-if="!labelsAvailable"
+      class="mb-4"
+      type="info"
+      variant="tonal"
+      text="Le navigateur masque le nom des périphériques audio tant que l'accès ne leur est pas autorisé."
+    >
+      <v-btn
+        class="mt-2"
+        variant="outlined"
+        @click="preferencesStore.requestDevicePermission()"
+      >
+        Autoriser l'accès aux périphériques
+      </v-btn>
+    </v-alert>
+    <v-select
+      label="Sortie audio"
+      :items="outputItems"
+      :model-value="activeOutputId"
+      :disabled="!sinkSupported"
+      @update:model-value="preferencesStore.chooseOutput($event)"
+    />
+  </v-card-text>
+</template>
+
+<style scoped lang="sass">
+</style>
