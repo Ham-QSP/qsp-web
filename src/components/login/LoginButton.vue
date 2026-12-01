@@ -122,7 +122,7 @@ function getServerInfo() {
               variant="text"
               prepend-icon="mdi-cog"
               text="Profil"
-              to="/settings"
+              to="/settings/profile"
               @click="menu = false"
             />
           </v-list-item>

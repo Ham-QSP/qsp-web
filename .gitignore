@@ -21,6 +21,8 @@ pnpm-debug.log*
 *.sln
 *.sw?
 
+.superpowers
+
 # qsp-style build output
 packages/qsp-style/dist
 packages/qsp-style/target
