@@ -58,14 +58,18 @@ for (const raw of [null, '', '{', '"x"', '{"version":2,"knownOutputs":[],"output
     assert.deepEqual(parseStoredPreferences(raw), {knownOutputs: [], outputHistory: []}))
 }
 test('an output that failed is skipped in the pick', () =>
-  assert.equal(pickOutput(['headset', 'speakers', ''], ['speakers', 'headset'], 'headset'), 'speakers'))
+  assert.equal(pickOutput(['headset', 'speakers', ''], ['speakers', 'headset'], ['headset']), 'speakers'))
 test('a failed output falls back to the system default when nothing else is chosen', () =>
-  assert.equal(pickOutput(['headset'], ['headset'], 'headset'), ''))
+  assert.equal(pickOutput(['headset'], ['headset'], ['headset']), ''))
 test('excluding the system default id does not exclude the default', () =>
-  assert.equal(pickOutput([''], [], ''), ''))
+  assert.equal(pickOutput([''], [], ['']), ''))
 test('the label of a present device is shown', () =>
   assert.equal(outputLabel({deviceId: 'h', label: 'USB headset'}, [{deviceId: 'h', label: 'Old'}]), 'USB headset'))
 test('an empty present label falls back to the remembered name', () =>
   assert.equal(outputLabel({deviceId: 'h', label: ''}, [{deviceId: 'h', label: 'USB headset'}]), 'USB headset'))
 test('no label anywhere falls back to a generic name', () =>
   assert.equal(outputLabel({deviceId: 'h', label: ''}, []), 'Périphérique audio'))
+test('with every present chosen output failed, the system default is picked', () =>
+  assert.equal(pickOutput(['A', 'B', ''], ['A', 'B'], ['A', 'B']), ''))
+test('one failed output among several falls through to the next', () =>
+  assert.equal(pickOutput(['A', 'B', ''], ['A', 'B'], ['A']), 'B'))

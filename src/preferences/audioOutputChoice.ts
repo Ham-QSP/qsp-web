@@ -69,10 +69,10 @@ export function recordChoice(history: string[], deviceId: string): string[] {
 
 /**
  * First chosen output that is the system default or currently present; the system default otherwise.
- * An output that just failed to play (failedId) is skipped, so the pick never lands on it again.
+ * Outputs that just failed to play (failedIds) are skipped, so the pick never lands on them again.
  */
-export function pickOutput(history: string[], presentIds: string[], failedId?: string): string {
-  const chosen = history.find(id => id === DEFAULT_OUTPUT_ID || (id !== failedId && presentIds.includes(id)))
+export function pickOutput(history: string[], presentIds: string[], failedIds: string[] = []): string {
+  const chosen = history.find(id => id === DEFAULT_OUTPUT_ID || (!failedIds.includes(id) && presentIds.includes(id)))
   return chosen ?? DEFAULT_OUTPUT_ID
 }
 

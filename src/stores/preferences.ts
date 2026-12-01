@@ -42,8 +42,8 @@ export const usePreferencesStore = defineStore('preferences', {
     activeOutputId: DEFAULT_OUTPUT_ID,
     labelsAvailable: false,
     permissionDenied: false,
-    // Output that just failed in setSinkId: skipped by the pick until the next devicechange or user choice.
-    failedOutputId: null as string | null,
+    // Outputs that failed in setSinkId: skipped by the pick until the next devicechange or user choice.
+    failedOutputIds: [] as string[],
     sinkSupported: typeof HTMLMediaElement !== 'undefined' && 'setSinkId' in HTMLMediaElement.prototype,
   }),
   actions: {
@@ -58,7 +58,7 @@ export const usePreferencesStore = defineStore('preferences', {
         console.warn('Preferences could not be read', e)
       }
       navigator.mediaDevices.addEventListener('devicechange', () => {
-        this.failedOutputId = null
+        this.failedOutputIds = []
         void this.refreshDevices()
       })
       await this.refreshDevices()
@@ -75,7 +75,7 @@ export const usePreferencesStore = defineStore('preferences', {
       }
     },
     recompute() {
-      this.activeOutputId = pickOutput(this.outputHistory, this.presentOutputs.map(o => o.deviceId), this.failedOutputId ?? undefined)
+      this.activeOutputId = pickOutput(this.outputHistory, this.presentOutputs.map(o => o.deviceId), this.failedOutputIds)
     },
     async refreshDevices(): Promise<void> {
       if (!navigator.mediaDevices) return
@@ -94,7 +94,7 @@ export const usePreferencesStore = defineStore('preferences', {
       }
     },
     async chooseOutput(deviceId: string): Promise<void> {
-      this.failedOutputId = null
+      this.failedOutputIds = []
       this.outputHistory = recordChoice(this.outputHistory, deviceId)
       this.save()
       this.recompute()
@@ -129,7 +129,7 @@ export const usePreferencesStore = defineStore('preferences', {
         // The dropdown must show the output in use. The failed id is remembered and skipped by the
         // pick until the next devicechange or user choice, so the refresh below cannot loop on it.
         if (outputId !== DEFAULT_OUTPUT_ID && this.activeOutputId === outputId) {
-          this.failedOutputId = outputId
+          this.failedOutputIds = [...this.failedOutputIds, outputId]
           this.activeOutputId = DEFAULT_OUTPUT_ID
           void this.refreshDevices()
         }
