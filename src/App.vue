@@ -36,6 +36,7 @@
 
 <script lang="ts" setup>
 import {useInputDispatcherStore} from '@/stores/inputDispatcher'
+import {usePreferencesStore} from '@/stores/preferences'
 
 const inputDispatcherStore = useInputDispatcherStore()
 
@@ -44,6 +45,7 @@ function handleKeydown(event: KeyboardEvent) {
 }
 
 onMounted(() => {
+  void usePreferencesStore().start()
   window.addEventListener('keydown', handleKeydown)
 })
 
