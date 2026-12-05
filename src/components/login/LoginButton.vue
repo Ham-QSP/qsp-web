@@ -121,7 +121,7 @@ function getServerInfo() {
               class="justify-start"
               variant="text"
               prepend-icon="mdi-cog"
-              text="Profil"
+              text="Profile"
               to="/settings/profile"
               @click="menu = false"
             />
@@ -132,7 +132,7 @@ function getServerInfo() {
               class="justify-start"
               variant="text"
               prepend-icon="mdi-tune"
-              text="Préférences"
+              text="Preferences"
               to="/settings/preferences"
               @click="menu = false"
             />

@@ -23,7 +23,7 @@ const preferencesStore = usePreferencesStore()
 const {presentOutputs, activeOutputId, knownOutputs, labelsAvailable, permissionDenied, sinkSupported} = storeToRefs(preferencesStore)
 
 const outputItems = computed(() => [
-  {title: 'Défaut du système', value: ''},
+  {title: 'System default', value: ''},
   ...presentOutputs.value.map(output => ({title: outputLabel(output, knownOutputs.value), value: output.deviceId})),
 ])
 
@@ -31,38 +31,38 @@ onMounted(() => preferencesStore.refreshDevices())
 </script>
 
 <template>
-  <v-card-title>Préférences</v-card-title>
+  <v-card-title>Preferences</v-card-title>
   <v-card-text>
     <v-alert
       v-if="!sinkSupported"
       class="mb-4"
       type="info"
       variant="tonal"
-      text="Ce navigateur ne permet pas de choisir la sortie audio."
+      text="This browser does not allow choosing the audio output."
     />
     <v-alert
       v-else-if="!labelsAvailable"
       class="mb-4"
       type="info"
       variant="tonal"
-      text="Le navigateur masque le nom des périphériques audio tant que l'accès ne leur est pas autorisé."
+      text="The browser hides the names of audio devices until access to them is granted."
     >
       <v-btn
         class="mt-2"
         variant="outlined"
         @click="preferencesStore.requestDevicePermission()"
       >
-        Autoriser l'accès aux périphériques
+        Allow access to devices
       </v-btn>
       <div
         v-if="permissionDenied"
         class="mt-2"
       >
-        Accès refusé, à autoriser dans les réglages du navigateur.
+        Access denied. Allow it in the browser settings.
       </div>
     </v-alert>
     <v-select
-      label="Sortie audio"
+      label="Audio output"
       :items="outputItems"
       :model-value="activeOutputId"
       :disabled="!sinkSupported"

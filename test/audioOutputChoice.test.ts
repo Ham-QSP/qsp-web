@@ -68,7 +68,7 @@ test('the label of a present device is shown', () =>
 test('an empty present label falls back to the remembered name', () =>
   assert.equal(outputLabel({deviceId: 'h', label: ''}, [{deviceId: 'h', label: 'USB headset'}]), 'USB headset'))
 test('no label anywhere falls back to a generic name', () =>
-  assert.equal(outputLabel({deviceId: 'h', label: ''}, []), 'Périphérique audio'))
+  assert.equal(outputLabel({deviceId: 'h', label: ''}, []), 'Audio device'))
 test('with every present chosen output failed, the system default is picked', () =>
   assert.equal(pickOutput(['A', 'B', ''], ['A', 'B'], ['A', 'B']), ''))
 test('one failed output among several falls through to the next', () =>

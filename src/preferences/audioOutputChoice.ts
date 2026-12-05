@@ -80,7 +80,7 @@ export function pickOutput(history: string[], presentIds: string[], failedIds: s
 export function outputLabel(output: KnownOutput, known: KnownOutput[]): string {
   if (output.label !== '') return output.label
   const remembered = known.find(k => k.deviceId === output.deviceId)?.label
-  return remembered !== undefined && remembered !== '' ? remembered : 'Périphérique audio'
+  return remembered !== undefined && remembered !== '' ? remembered : 'Audio device'
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
