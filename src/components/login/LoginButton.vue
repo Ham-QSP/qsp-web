@@ -121,8 +121,19 @@ function getServerInfo() {
               class="justify-start"
               variant="text"
               prepend-icon="mdi-cog"
-              text="Profil"
+              text="Profile"
               to="/settings/profile"
+              @click="menu = false"
+            />
+          </v-list-item>
+          <v-list-item>
+            <v-btn
+              block
+              class="justify-start"
+              variant="text"
+              prepend-icon="mdi-tune"
+              text="Preferences"
+              to="/settings/preferences"
               @click="menu = false"
             />
           </v-list-item>

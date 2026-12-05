@@ -27,3 +27,7 @@ pnpm-debug.log*
 packages/qsp-style/dist
 packages/qsp-style/target
 packages/qsp-style/.flattened-pom.xml
+
+# Coverage and Sonar scanner output
+lcov.info
+.scannerwork/
