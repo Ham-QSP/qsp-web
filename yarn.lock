@@ -962,6 +962,11 @@
   dependencies:
     upath "^2.0.1"
 
+"@vuetify/v0@^1.2.3":
+  version "1.4.0"
+  resolved "https://registry.yarnpkg.com/@vuetify/v0/-/v0-1.4.0.tgz#5189451fe556c460c6cd0f67153ea469326e0040"
+  integrity sha512-Kwk1RAYkCY7r+30iFi+UtSRLkI75qF1uhmPPA33fcHHbafkXUWb+FV3RkASSAVb8ZusLkk2vY3ZqWPy0iaYADg==
+
 accepts@^2.0.0:
   version "2.0.0"
   resolved "https://registry.npmjs.org/accepts/-/accepts-2.0.0.tgz"
@@ -3158,10 +3163,12 @@ vue@^3.5:
     "@vue/server-renderer" "3.5.46"
     "@vue/shared" "3.5.46"
 
-vuetify@^3.7:
-  version "3.12.5"
-  resolved "https://registry.yarnpkg.com/vuetify/-/vuetify-3.12.5.tgz#c152fff7aff04a98696983ff8207b5e890c322b6"
-  integrity sha512-Gk3eDIiBXpv+QjMTYmXXk/uvpqaSNAgprcV/Og0btBUx4saLN7AUmqUi34hRmBqu2tpype2GVvg2yxJUqP2mdg==
+vuetify@^4.3:
+  version "4.3.5"
+  resolved "https://registry.yarnpkg.com/vuetify/-/vuetify-4.3.5.tgz#66aab2e86f9862e68f7cbb68b68ee9dac7897e15"
+  integrity sha512-X8TnMiylCsr3+qMpwMMCEnKCV88RDLjnqUR7RTGPsc2hVTan9o2XcZApcN+SHf0WdgfHD7iw8Cxwq84Tp1aVkw==
+  dependencies:
+    "@vuetify/v0" "^1.2.3"
 
 webpack-virtual-modules@^0.6.2:
   version "0.6.2"

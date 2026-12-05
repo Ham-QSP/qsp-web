@@ -25,7 +25,7 @@
     "axios": "^1.21",
     "core-js": "^3.51",
     "vue": "^3.5",
-    "vuetify": "^3.7",
+    "vuetify": "^4.3",
     "yoga-layout": "^3.2"
   },
   "devDependencies": {
