@@ -15,6 +15,7 @@
     along with this program.  If not, see <https://www.gnu.org/licenses/>.
 -->
 <script setup lang="ts">
+import {storeToRefs} from 'pinia'
 import {usePreferencesStore} from '@/stores/preferences'
 import {outputLabel} from '@/preferences/audioOutputChoice'
 
