@@ -20,6 +20,7 @@ import {useAxiosStore} from "@/stores/Axios";
 import {AgentConnection, type AgentSessionDetail, ConnectionState} from "@/components/agent/Signaling";
 import {QspServerInfo} from "@/components/login/QspServerInfo";
 import {useAgentControlStore} from "@/stores/agentControl";
+import {usePreferencesStore} from "@/stores/preferences";
 
 export const useAgentConnectionStore = defineStore('agentConnection', {
   state: () => {
@@ -79,6 +80,7 @@ export const useAgentConnectionStore = defineStore('agentConnection', {
         el.srcObject = event.streams[0];
         el.autoplay = true;
         el.controls = false;
+        void usePreferencesStore().applyOutput(el);
 
         document.getElementById("remoteTracks")?.appendChild(el);
       };

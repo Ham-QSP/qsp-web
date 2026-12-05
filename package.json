@@ -13,6 +13,7 @@
     "preview": "vite preview",
     "build-only": "vite build",
     "type-check": "vue-tsc --build --force",
+    "test": "node --test test/*.test.ts",
     "lint": "eslint . --fix",
     "predev": "yarn workspace @ham-qsp/qsp-style build",
     "prebuild-only": "yarn workspace @ham-qsp/qsp-style build"
