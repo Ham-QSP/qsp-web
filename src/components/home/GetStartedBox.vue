@@ -54,6 +54,25 @@
             {{ step.description }}
           </v-list-item-subtitle>
 
+          <div
+            v-if="step.agents?.length"
+            class="d-flex flex-column ga-2 mb-3"
+          >
+            <v-chip
+              v-for="agent in step.agents"
+              :key="agent.id"
+              :to="agent.to"
+              :color="agent.online ? 'success' : 'error'"
+              :prepend-icon="agent.online ? 'mdi-circle' : 'mdi-circle-outline'"
+              :data-agent="agent.id"
+              :data-online="agent.online"
+              class="align-self-start"
+              variant="tonal"
+            >
+              {{ agent.name }} — {{ agent.online ? 'Online' : 'Offline' }}
+            </v-chip>
+          </div>
+
           <div class="d-flex flex-wrap align-center ga-3">
             <div
               v-for="link in step.links"

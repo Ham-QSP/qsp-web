@@ -50,26 +50,26 @@ test('signed in: the first step is done and greyed, the buttons are disabled', (
 
 test('adding an agent links to the documentation, which is always open, and to the portal, which needs a sign in', () => {
   const signedOut = step(getStartedSteps({authenticated: false, docBase: 'https://doc.example.org'}), 'add-agent')
-  const [doc, portal] = signedOut.links
+  const [portal, doc] = signedOut.links
   assert.equal(doc.href, 'https://doc.example.org/getting-started/install-agent.html')
   assert.equal(doc.enabled, true)
   assert.equal(portal.to, '/settings/station')
   assert.equal(portal.enabled, false)
   assert.equal(portal.hint, 'Sign in first')
 
-  const signedIn = step(getStartedSteps({authenticated: true}), 'add-agent').links[1]
+  const signedIn = step(getStartedSteps({authenticated: true}), 'add-agent').links[0]
   assert.equal(signedIn.enabled, true)
   assert.equal(signedIn.hint, undefined)
 })
 
 test('with a single station the portal link goes straight to a new agent', () => {
-  const link = step(getStartedSteps({authenticated: true, stationIds: ['abc']}), 'add-agent').links[1]
+  const link = step(getStartedSteps({authenticated: true, stationIds: ['abc']}), 'add-agent').links[0]
   assert.equal(link.to, '/settings/station/abc/agents/new')
 })
 
 test('with no or several stations the portal link lists the stations', () => {
   for (const stationIds of [[], ['a', 'b'], undefined]) {
-    const link = step(getStartedSteps({authenticated: true, stationIds}), 'add-agent').links[1]
+    const link = step(getStartedSteps({authenticated: true, stationIds}), 'add-agent').links[0]
     assert.equal(link.to, '/settings/station')
   }
 })
@@ -80,4 +80,21 @@ test('the rig is opened at /rig, once signed in', () => {
   assert.equal(signedOut.enabled, false)
   const signedIn = step(getStartedSteps({authenticated: true}), 'open-rig').links[0]
   assert.equal(signedIn.enabled, true)
+})
+
+test('the first button of the agent step is Register an agent, before the installation', () => {
+  const labels = step(getStartedSteps({authenticated: true}), 'add-agent').links.map((l) => l.label)
+  assert.deepEqual(labels, ['Register an agent', 'Install the agent'])
+})
+
+test('registered agents replace the register button, only for a signed in user', () => {
+  const agents = [{id: 'a', name: 'A', online: true, to: '/settings/station/s/agents/a'}]
+
+  const signedIn = step(getStartedSteps({authenticated: true, agents}), 'add-agent')
+  assert.deepEqual(signedIn.agents, agents)
+  assert.deepEqual(signedIn.links.map((l) => l.label), ['Install the agent'])
+
+  const signedOut = step(getStartedSteps({authenticated: false, agents}), 'add-agent')
+  assert.deepEqual(signedOut.agents, [])
+  assert.deepEqual(signedOut.links.map((l) => l.label), ['Register an agent', 'Install the agent'])
 })
