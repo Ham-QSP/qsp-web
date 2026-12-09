@@ -18,8 +18,15 @@
 /** Where the documentation lives, when the configuration does not say otherwise. */
 export const DEFAULT_DOC_URL = 'https://doc.qspradio.top'
 
+/** A loop rather than a regular expression: /\/+$/ backtracks super-linearly on a long run of slashes. */
+function withoutTrailingSlashes(value: string): string {
+  let end = value.length
+  while (end > 0 && value[end - 1] === '/') end--
+  return value.slice(0, end)
+}
+
 /** The address of a page of the documentation: the base and the page are joined with a single slash. */
 export function docUrl(base: string | undefined, page = ''): string {
-  const root = (base || DEFAULT_DOC_URL).replace(/\/+$/, '')
+  const root = withoutTrailingSlashes(base || DEFAULT_DOC_URL)
   return `${root}/${page.replace(/^\/+/, '')}`
 }
