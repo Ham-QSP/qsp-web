@@ -62,13 +62,10 @@
 
 <script lang="ts" setup>
 import {useAuthentStore} from '@/stores/authent'
-import {docUrl} from '@/home/docs'
-import {homeImageSources} from '@/home/images'
+import {homeConfig} from '@/home/config'
 
 // The documentation and the picture come from the configuration of the deployment (config.json)
-const config = useAuthentStore().config
-const docsHome = docUrl(config.docUrl)
-const image = homeImageSources(config.homeImages)
+const {docsHome, image} = homeConfig(useAuthentStore().config)
 </script>
 
 <style scoped lang="sass">

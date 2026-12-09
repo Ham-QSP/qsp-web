@@ -85,42 +85,12 @@
 <script lang="ts" setup>
 import {useAuthentStore} from '@/stores/authent'
 import {useStationsStore} from '@/stores/stations'
-import {getStartedSteps} from '@/home/steps'
+import {createGetStarted} from '@/home/getStarted'
 
-const authentStore = useAuthentStore()
-const stationsStore = useStationsStore()
-
-const authenticated = computed(() => authentStore.isAuthenticated())
-const stationIds = ref<string[]>([])
-
-// With a single station, "Add an agent" goes straight to it
-async function loadStations() {
-  if (!authenticated.value) {
-    stationIds.value = []
-    return
-  }
-  try {
-    stationIds.value = (await stationsStore.getStations()).map((station) => station.id)
-  } catch {
-    stationIds.value = []
-  }
-}
+const {steps, authenticated, loadStations, onAction} = createGetStarted(useAuthentStore(), useStationsStore())
 
 onMounted(loadStations)
 watch(authenticated, loadStations)
-
-const steps = computed(() =>
-  getStartedSteps({
-    authenticated: authenticated.value,
-    docBase: authentStore.config.docUrl,
-    stationIds: stationIds.value,
-  }),
-)
-
-function onAction(action?: 'sign-in' | 'sign-up') {
-  if (action === 'sign-in') void authentStore.login()
-  if (action === 'sign-up') void authentStore.login('create')
-}
 </script>
 
 <style scoped lang="sass">

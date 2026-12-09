@@ -55,9 +55,9 @@
 
 <script lang="ts" setup>
 import {useAuthentStore} from '@/stores/authent'
-import {docUrl} from '@/home/docs'
+import {homeConfig} from '@/home/config'
 
-const selfHosting = docUrl(useAuthentStore().config.docUrl, 'advanced/self-hosting.html')
+const {selfHosting} = homeConfig(useAuthentStore().config)
 </script>
 
 <style scoped lang="sass">

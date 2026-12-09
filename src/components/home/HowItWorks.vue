@@ -40,21 +40,5 @@
 </template>
 
 <script lang="ts" setup>
-const parts = [
-  {
-    title: 'The agent',
-    text: 'A small program that runs on a Linux computer next to your rig — a Raspberry Pi is ideal. It drives the '
-      + 'transceiver through Hamlib over CAT and captures its audio from your sound interface.',
-  },
-  {
-    title: 'The QSP services',
-    text: 'They check who you are and tell your browser and your agent how to reach each other. That is all: once the '
-      + 'connection is up, they step aside.',
-  },
-  {
-    title: 'Your browser',
-    text: 'Connects straight to your agent, peer to peer, with WebRTC. Audio flows from the rig to you, control flows '
-      + 'from you to the rig, over that one direct link.',
-  },
-]
+import {howItWorksParts as parts} from '@/home/content'
 </script>

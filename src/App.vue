@@ -31,13 +31,7 @@
         <v-btn to="/rig">
           Rig
         </v-btn>
-        <!-- Not on a phone, where the bar is full: the home page has "Read the docs" -->
-        <v-btn
-          class="d-none d-sm-flex"
-          :href="docsHome"
-        >
-          Docs
-        </v-btn>
+        <DocsButton />
         <v-divider vertical />
         <AgentButton />
         <v-divider vertical />
@@ -53,10 +47,7 @@
 <script lang="ts" setup>
 import {useInputDispatcherStore} from '@/stores/inputDispatcher'
 import {usePreferencesStore} from '@/stores/preferences'
-import {useAuthentStore} from '@/stores/authent'
-import {docUrl} from '@/home/docs'
 
-const docsHome = docUrl(useAuthentStore().config.docUrl)
 const inputDispatcherStore = useInputDispatcherStore()
 
 function handleKeydown(event: KeyboardEvent) {
