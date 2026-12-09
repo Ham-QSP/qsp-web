@@ -29,7 +29,7 @@
           Free and open source
         </h2>
         <p>
-          Every part of QSP is free software, developed in the open by radio amateurs. Want your own instance? A single
+          Every part of QSP is free software, developed in the open by amateur operators. Want your own instance? A single
           <code>docker compose</code> file runs all the services on one machine.
         </p>
       </div>
