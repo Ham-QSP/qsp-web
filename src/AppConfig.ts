@@ -15,9 +15,15 @@
     along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+import type {HomeImage} from '@/home/images'
+
 export interface AppConfig {
   signalingServerPrefix: string
   authenticationServerPrefix: string
   portalUrl: string
   rolePermissions?: Record<string, string[]>
+  /** Where the documentation lives. Default: https://doc.qspradio.top */
+  docUrl?: string
+  /** The picture of the home page, one file per format from the most to the least preferred (see homeImageSources). */
+  homeImages?: HomeImage[]
 }

@@ -18,10 +18,20 @@
 <template>
   <v-app>
     <v-app-bar>
-      <v-app-bar-title>QSP</v-app-bar-title>
+      <v-app-bar-title>
+        <router-link
+          to="/"
+          class="text-decoration-none text-high-emphasis"
+        >
+          QSP
+        </router-link>
+      </v-app-bar-title>
 
       <template #append>
-        <v-btn to="/">Radio</v-btn>
+        <v-btn to="/rig">
+          Rig
+        </v-btn>
+        <DocsButton />
         <v-divider vertical />
         <AgentButton />
         <v-divider vertical />
