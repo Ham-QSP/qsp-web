@@ -16,9 +16,9 @@
 -->
 
 <template>
-  <TransceiverControl />
+  <HomeHero />
+  <HomeFeatures />
+  <HowItWorks />
+  <GetStartedBox />
+  <OpenSourceBand />
 </template>
-
-<script lang="ts" setup>
-  //
-</script>
