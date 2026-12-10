@@ -47,6 +47,8 @@ export interface GetStartedStep {
   description: string
   state: StepState
   links: StepLink[]
+  /** A link to the documentation, written after the description. */
+  doc?: {text: string; href: string}
   /** The agents already registered; they replace the register button. */
   agents?: StepAgent[]
 }
@@ -85,14 +87,13 @@ export function getStartedSteps({authenticated, docBase, stationIds, agents}: Ge
       id: 'add-agent',
       title: 'Add your agent',
       description: 'Register the agent in the portal, then install it next to your rig.',
-      state: next,
+      // Done, as the sign in, once an agent is connected
+      state: registered.some((agent) => agent.online) ? 'done' : next,
       links: [
         // Once an agent is registered, its list replaces the register button
-        ...(registered.length > 0
-          ? []
-          : [{label: 'Register an agent', to: agentPage, enabled: authenticated, hint: needsSignIn}]),
-        {label: 'Install the agent', href: docUrl(docBase, 'getting-started/install-agent.html'), enabled: true},
+        ...(registered.length > 0 ? [] : [{label: 'Register an agent', to: agentPage, enabled: authenticated, hint: needsSignIn}]),
       ],
+      doc: {text: 'Read the documentation to set up an agent.', href: docUrl(docBase, 'getting-started/install-agent.html')},
       agents: registered,
     },
     {

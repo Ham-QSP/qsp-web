@@ -50,9 +50,10 @@ test('signed in: the first step is done and greyed, the buttons are disabled', (
 
 test('adding an agent links to the documentation, which is always open, and to the portal, which needs a sign in', () => {
   const signedOut = step(getStartedSteps({authenticated: false, docBase: 'https://doc.example.org'}), 'add-agent')
-  const [portal, doc] = signedOut.links
+  const [portal] = signedOut.links
+  const doc = signedOut.doc!
   assert.equal(doc.href, 'https://doc.example.org/getting-started/install-agent.html')
-  assert.equal(doc.enabled, true)
+  assert.equal(doc.text, 'Read the documentation to set up an agent.')
   assert.equal(portal.to, '/settings/station')
   assert.equal(portal.enabled, false)
   assert.equal(portal.hint, 'Sign in first')
@@ -82,9 +83,9 @@ test('the rig is opened at /rig, once signed in', () => {
   assert.equal(signedIn.enabled, true)
 })
 
-test('the first button of the agent step is Register an agent, before the installation', () => {
+test('the only button of the agent step is Register an agent, the installation is a link of the text', () => {
   const labels = step(getStartedSteps({authenticated: true}), 'add-agent').links.map((l) => l.label)
-  assert.deepEqual(labels, ['Register an agent', 'Install the agent'])
+  assert.deepEqual(labels, ['Register an agent'])
 })
 
 test('registered agents replace the register button, only for a signed in user', () => {
@@ -92,9 +93,21 @@ test('registered agents replace the register button, only for a signed in user',
 
   const signedIn = step(getStartedSteps({authenticated: true, agents}), 'add-agent')
   assert.deepEqual(signedIn.agents, agents)
-  assert.deepEqual(signedIn.links.map((l) => l.label), ['Install the agent'])
+  assert.deepEqual(signedIn.links, [])
 
   const signedOut = step(getStartedSteps({authenticated: false, agents}), 'add-agent')
   assert.deepEqual(signedOut.agents, [])
-  assert.deepEqual(signedOut.links.map((l) => l.label), ['Register an agent', 'Install the agent'])
+  assert.deepEqual(signedOut.links.map((l) => l.label), ['Register an agent'])
+})
+
+test('the agent step is done once one of the agents is online', () => {
+  const agent = (online: boolean) => ({id: 'a', name: 'A', online, to: '/settings/station/s/agents/a'})
+
+  assert.equal(step(getStartedSteps({authenticated: true, agents: [agent(false)]}), 'add-agent').state, 'todo')
+  assert.equal(
+    step(getStartedSteps({authenticated: true, agents: [agent(false), agent(true)]}), 'add-agent').state,
+    'done',
+  )
+  assert.equal(step(getStartedSteps({authenticated: false, agents: [agent(true)]}), 'add-agent').state, 'locked')
+  assert.equal(step(getStartedSteps({authenticated: true, agents: [agent(true)]}), 'open-rig').state, 'todo')
 })

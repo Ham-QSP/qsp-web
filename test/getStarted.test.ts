@@ -55,7 +55,7 @@ test('the steps follow the sign in of the user', () => {
 test('the documentation link uses the configured documentation', () => {
   const {getStarted} = fakes()
   assert.equal(
-    getStarted.steps.value[1].links[1].href,
+    getStarted.steps.value[1].doc?.href,
     'https://doc.example.org/getting-started/install-agent.html',
   )
 })
@@ -126,7 +126,7 @@ test('the registered agents are listed, green when connected and red when not, i
     {id: 'a1', name: 'Shack', online: true, to: '/settings/station/s1/agents/a1'},
     {id: 'a2', name: 'a2', online: false, to: '/settings/station/s1/agents/a2'},
   ])
-  assert.deepEqual(step.links.map((link) => link.label), ['Install the agent'])
+  assert.deepEqual(step.links, [])
 })
 
 test('the agents of all the stations are listed', async () => {
@@ -150,8 +150,5 @@ test('a failure to list the agents keeps the register button', async () => {
 
   await getStarted.loadStations()
 
-  assert.deepEqual(agentStep(getStarted.steps).links.map((link) => link.label), [
-    'Register an agent',
-    'Install the agent',
-  ])
+  assert.deepEqual(agentStep(getStarted.steps).links.map((link) => link.label), ['Register an agent'])
 })

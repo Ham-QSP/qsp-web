@@ -52,6 +52,11 @@
           </v-list-item-title>
           <v-list-item-subtitle class="mb-3 step-description">
             {{ step.description }}
+            <a
+              v-if="step.doc"
+              :href="step.doc.href"
+              class="text-primary"
+            >{{ step.doc.text }}</a>
           </v-list-item-subtitle>
 
           <div
