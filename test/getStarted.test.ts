@@ -19,7 +19,12 @@ import assert from 'node:assert/strict'
 import {ref} from 'vue'
 import {createGetStarted} from '../src/home/getStarted.ts'
 
-function fakes(stations: () => Promise<{id: string}[]> = () => Promise.resolve([])) {
+type FakeAgent = {id: string | null; displayName: string; sessionId: string | null}
+
+function fakes(
+  stations: () => Promise<{id: string}[]> = () => Promise.resolve([]),
+  agents: (stationId: string) => Promise<FakeAgent[]> = () => Promise.resolve([]),
+) {
   const signedIn = ref(false)
   const logins: Array<string | undefined> = []
   const authent = {
@@ -30,11 +35,11 @@ function fakes(stations: () => Promise<{id: string}[]> = () => Promise.resolve([
     },
     config: {docUrl: 'https://doc.example.org'},
   }
-  return {signedIn, logins, getStarted: createGetStarted(authent, {getStations: stations})}
+  return {signedIn, logins, getStarted: createGetStarted(authent, {getStations: stations, getStationAgents: agents})}
 }
 
 const agentLink = (steps: ReturnType<typeof createGetStarted>['steps']) =>
-  steps.value.find((step) => step.id === 'add-agent')!.links[1]
+  steps.value.find((step) => step.id === 'add-agent')!.links[0]
 
 test('the steps follow the sign in of the user', () => {
   const {signedIn, getStarted} = fakes()
@@ -50,7 +55,7 @@ test('the steps follow the sign in of the user', () => {
 test('the documentation link uses the configured documentation', () => {
   const {getStarted} = fakes()
   assert.equal(
-    getStarted.steps.value[1].links[0].href,
+    getStarted.steps.value[1].doc?.href,
     'https://doc.example.org/getting-started/install-agent.html',
   )
 })
@@ -97,4 +102,53 @@ test('the buttons of the first step start the sign in or the sign up', () => {
   getStarted.onAction(undefined)
 
   assert.deepEqual(logins, [undefined, 'create'])
+})
+
+const agentStep = (steps: ReturnType<typeof createGetStarted>['steps']) =>
+  steps.value.find((step) => step.id === 'add-agent')!
+
+test('the registered agents are listed, green when connected and red when not, instead of the register button', async () => {
+  const {signedIn, getStarted} = fakes(
+    () => Promise.resolve([{id: 's1'}]),
+    () =>
+      Promise.resolve([
+        {id: 'a1', displayName: 'Shack', sessionId: 'session'},
+        {id: 'a2', displayName: '', sessionId: null},
+        {id: null, displayName: 'Unsaved', sessionId: null},
+      ]),
+  )
+  signedIn.value = true
+
+  await getStarted.loadStations()
+
+  const step = agentStep(getStarted.steps)
+  assert.deepEqual(step.agents, [
+    {id: 'a1', name: 'Shack', online: true, to: '/settings/station/s1/agents/a1'},
+    {id: 'a2', name: 'a2', online: false, to: '/settings/station/s1/agents/a2'},
+  ])
+  assert.deepEqual(step.links, [])
+})
+
+test('the agents of all the stations are listed', async () => {
+  const {signedIn, getStarted} = fakes(
+    () => Promise.resolve([{id: 's1'}, {id: 's2'}]),
+    (stationId) => Promise.resolve([{id: 'agent-' + stationId, displayName: stationId, sessionId: null}]),
+  )
+  signedIn.value = true
+
+  await getStarted.loadStations()
+
+  assert.deepEqual(agentStep(getStarted.steps).agents?.map((agent) => agent.id), ['agent-s1', 'agent-s2'])
+})
+
+test('a failure to list the agents keeps the register button', async () => {
+  const {signedIn, getStarted} = fakes(
+    () => Promise.resolve([{id: 's1'}]),
+    () => Promise.reject(new Error('offline')),
+  )
+  signedIn.value = true
+
+  await getStarted.loadStations()
+
+  assert.deepEqual(agentStep(getStarted.steps).links.map((link) => link.label), ['Register an agent'])
 })

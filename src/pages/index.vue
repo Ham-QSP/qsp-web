@@ -17,7 +17,6 @@
 
 <template>
   <HomeHero />
-  <HomeFeatures />
   <HowItWorks />
   <GetStartedBox />
   <OpenSourceBand />
