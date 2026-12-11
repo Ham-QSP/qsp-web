@@ -28,7 +28,10 @@
       </v-app-bar-title>
 
       <template #append>
-        <v-btn to="/rig">
+        <v-btn
+          to="/rig"
+          :disabled="!authentStore.isAuthenticated()"
+        >
           Rig
         </v-btn>
         <DocsButton />
@@ -47,8 +50,10 @@
 <script lang="ts" setup>
 import {useInputDispatcherStore} from '@/stores/inputDispatcher'
 import {usePreferencesStore} from '@/stores/preferences'
+import {useAuthentStore} from '@/stores/authent'
 
 const inputDispatcherStore = useInputDispatcherStore()
+const authentStore = useAuthentStore()
 
 function handleKeydown(event: KeyboardEvent) {
   inputDispatcherStore.dispatchKeyboardEvent(event)

@@ -26,9 +26,11 @@ import { createRouter, createWebHistory } from 'vue-router/auto'
 import { setupLayouts } from 'virtual:generated-layouts'
 import { routes } from 'vue-router/auto-routes'
 import { useAuthentStore } from '@/stores/authent'
+import { checkAccess, needsAccessCheck } from '@/router/access'
 
 declare module 'vue-router' {
   interface RouteMeta {
+    requiresAuth?: boolean
     permission?: string
   }
 }
@@ -39,12 +41,11 @@ const router = createRouter({
 })
 
 router.beforeEach(async (to) => {
-  const permission = to.meta.permission
-  if (!permission) return true
+  if (!needsAccessCheck(to.meta)) return true
 
   const authentStore = useAuthentStore()
   await authentStore.whenReady()
-  return authentStore.hasPermission(permission) ? true : '/settings'
+  return checkAccess(to.meta, authentStore)
 })
 
 // Workaround for https://github.com/vitejs/vite/issues/11804
