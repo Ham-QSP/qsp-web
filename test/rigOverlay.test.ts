@@ -16,7 +16,7 @@
  */
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {connectionSteps, rigOverlay, type RigConnection} from '../src/rig/rigOverlay.ts'
+import {agentSettingsPage, connectionSteps, rigOverlay, type RigConnection} from '../src/rig/rigOverlay.ts'
 
 function connection(state: string, progress: Partial<RigConnection> = {}): RigConnection {
   return {
@@ -27,6 +27,7 @@ function connection(state: string, progress: Partial<RigConnection> = {}): RigCo
     audioFlowing: false,
     transceiverReady: false,
     transceiverTimedOut: false,
+    agentsOnline: 1,
     ...progress,
   }
 }
@@ -74,13 +75,12 @@ test('a failed connection shows the steps under way as failed', () => {
     overlay?.steps.map((step) => step.status),
     ['done', 'failed', 'pending', 'pending'],
   )
-  assert.equal(overlay?.showGetStarted, true)
 })
 
 test('without an agent, the rig is veiled with a message that tells how to connect one, without steps', () => {
   const overlay = rigOverlay(connection('NOT_CONNECTED', {agentName: null}))
   assert.equal(overlay?.title, 'No agent connected')
-  assert.match(overlay?.text ?? '', /radio button of the top bar/)
+  assert.equal(overlay?.action, 'choose-agent')
   assert.deepEqual(overlay?.steps, [])
   assert.equal(rigOverlay(connection('DISCONNECTING'))?.title, 'No agent connected')
 })
@@ -88,7 +88,6 @@ test('without an agent, the rig is veiled with a message that tells how to conne
 test('while connecting, the name of the agent is shown when known', () => {
   assert.equal(rigOverlay(connection('INIT'))?.title, 'Connecting to Shack…')
   assert.equal(rigOverlay(connection('INIT', {agentName: null}))?.title, 'Connecting…')
-  assert.equal(rigOverlay(connection('INIT'))?.showGetStarted, false)
 })
 
 test('a transceiver that does not answer in time fails its step and says why', () => {
@@ -102,4 +101,25 @@ test('a transceiver that does not answer in time fails its step and says why', (
 test('a transceiver that answers after the timeout is done, and the rig is no longer veiled', () => {
   const late = {signaled: true, sessionEstablished: true, audioFlowing: true, transceiverTimedOut: true}
   assert.equal(rigOverlay(connection('CONNECTED', {...late, transceiverReady: true})), null)
+})
+
+test('without an agent online, the overlay offers to set one up instead of the list', () => {
+  for (const state of ['NOT_CONNECTED', 'FAILED']) {
+    const overlay = rigOverlay(connection(state, {agentsOnline: 0}))
+    assert.equal(overlay?.action, 'set-up-agent')
+    assert.match(overlay?.text ?? '', /None of your agents is online/)
+  }
+  assert.equal(rigOverlay(connection('FAILED', {signaled: true}))?.action, 'choose-agent')
+})
+
+test('nothing is offered while a connection is under way', () => {
+  assert.equal(rigOverlay(connection('INIT'))?.action, null)
+  const late = {signaled: true, sessionEstablished: true, audioFlowing: true, transceiverTimedOut: true}
+  assert.equal(rigOverlay(connection('CONNECTED', late))?.action, null)
+})
+
+test('the agent settings are those of the station when the user has a single one', () => {
+  assert.equal(agentSettingsPage(['s1']), '/settings/station/s1/agents')
+  assert.equal(agentSettingsPage([]), '/settings/station')
+  assert.equal(agentSettingsPage(['s1', 's2']), '/settings/station')
 })

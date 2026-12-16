@@ -30,6 +30,8 @@ export interface RigConnection {
   transceiverReady: boolean
   /** The transceiver did not answer in time after the session opened. */
   transceiverTimedOut: boolean
+  /** How many agents of the user are online. */
+  agentsOnline: number
 }
 
 /** pending: not started (grey); active: under way (animated); done (in color); failed: the connection failed there. */
@@ -48,13 +50,29 @@ export interface RigOverlay {
   text: string
   /** The steps of the connection; empty when no connection was asked for. */
   steps: ConnectionStep[]
-  /** Offer the way to the Get started: nothing is under way. */
-  showGetStarted: boolean
+  /**
+   * What the user can do: choose an online agent, set an agent up when none is online, or nothing while a
+   * connection is under way.
+   */
+  action: 'choose-agent' | 'set-up-agent' | null
 }
 
 const CONNECTING: ReadonlySet<string> = new Set(['INIT', 'SIGNALING', 'SESSION_EXCHANGE', 'CONNECTED'])
 
-const CHOOSE_AN_AGENT = 'Choose an online agent with the radio button of the top bar to control its rig.'
+const CHOOSE_AN_AGENT = 'Choose an online agent to control its rig.'
+const NO_AGENT_ONLINE = 'None of your agents is online: start the agent next to your rig, or set one up in the settings of your station.'
+
+/** Choose an agent when one is online, otherwise set one up. */
+function pickAgent(connection: RigConnection): {text: string, action: RigOverlay['action']} {
+  return connection.agentsOnline > 0
+    ? {text: CHOOSE_AN_AGENT, action: 'choose-agent'}
+    : {text: NO_AGENT_ONLINE, action: 'set-up-agent'}
+}
+
+/** The settings of the agents: of the station when the user has only one, otherwise the list of the stations. */
+export function agentSettingsPage(stationIds: string[]): string {
+  return stationIds.length === 1 ? `/settings/station/${stationIds[0]}/agents` : '/settings/station'
+}
 
 function status(done: boolean, started: boolean, failed: boolean): StepStatus {
   if (done) return 'done'
@@ -106,9 +124,8 @@ export function rigOverlay(connection: RigConnection): RigOverlay | null {
   if (connection.state === 'FAILED') {
     return {
       title: 'The connection to the agent failed',
-      text: `${CHOOSE_AN_AGENT} Check that the agent is online.`,
+      ...pickAgent(connection),
       steps: connectionSteps(connection),
-      showGetStarted: true,
     }
   }
   if (CONNECTING.has(connection.state)) {
@@ -119,7 +136,7 @@ export function rigOverlay(connection: RigConnection): RigOverlay | null {
         title: 'The transceiver does not answer',
         text: 'The agent is connected, but not its transceiver: check that the rig is on and linked to the agent, then connect again.',
         steps,
-        showGetStarted: false,
+        action: null,
       }
     }
     const name = connection.agentName
@@ -127,8 +144,8 @@ export function rigOverlay(connection: RigConnection): RigOverlay | null {
       title: name ? `Connecting to ${name}…` : 'Connecting…',
       text: 'The rig shows as soon as the connection to the agent is complete.',
       steps,
-      showGetStarted: false,
+      action: null,
     }
   }
-  return {title: 'No agent connected', text: CHOOSE_AN_AGENT, steps: [], showGetStarted: true}
+  return {title: 'No agent connected', ...pickAgent(connection), steps: []}
 }

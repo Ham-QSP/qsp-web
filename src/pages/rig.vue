@@ -64,17 +64,42 @@
         <v-card-text>
           {{ overlay.text }}
         </v-card-text>
-        <v-card-actions
-          v-if="overlay.showGetStarted"
-          class="justify-center"
+        <div
+          v-if="overlay.action"
+          class="px-4 pb-2"
         >
-          <v-btn
-            to="/"
-            variant="text"
+          <v-select
+            v-if="overlay.action === 'choose-agent'"
+            :items="agents"
+            item-title="name"
+            item-value="id"
+            return-object
+            :model-value="null"
+            label="Online agents"
+            prepend-inner-icon="mdi-radio"
+            variant="outlined"
+            hide-details
+            @update:model-value="connect"
           >
-            Get started
+            <template #item="{ props: itemProps, item }">
+              <v-list-item
+                v-bind="itemProps"
+                :subtitle="item.description ?? undefined"
+              />
+            </template>
+          </v-select>
+          <v-btn
+            v-else
+            :to="settingsPage"
+            class="set-up-agent text-none"
+            variant="outlined"
+            prepend-icon="mdi-cog"
+            append-icon="mdi-chevron-right"
+            block
+          >
+            Set up an agent in the station settings
           </v-btn>
-        </v-card-actions>
+        </div>
       </v-card>
     </v-overlay>
   </div>
@@ -86,18 +111,44 @@
   import {useAgentConnectionStore} from '@/stores/AgentConnection'
   import {useAgentControlStore} from '@/stores/agentControl'
   import {useAuthentStore} from '@/stores/authent'
-  import {rigOverlay, type StepStatus} from '@/rig/rigOverlay'
+  import {useOnlineAgentsStore} from '@/stores/onlineAgents'
+  import {useStationsStore} from '@/stores/stations'
+  import {agentSettingsPage, rigOverlay, type StepStatus} from '@/rig/rigOverlay'
+  import {type AgentSessionDetail, ConnectionState} from '@/components/agent/Signaling'
   import {SIGNED_OUT_REDIRECT} from '@/router/access'
 
   definePage({meta: {requiresAuth: true}})
 
-  const {agentConnectionState} = storeToRefs(useAgentConnectionStore())
+  const agentConnectionStore = useAgentConnectionStore()
+  const {agentConnectionState} = storeToRefs(agentConnectionStore)
   const {transceiverCapabilities} = storeToRefs(useAgentControlStore())
+  const onlineAgentsStore = useOnlineAgentsStore()
+  const {agents} = storeToRefs(onlineAgentsStore)
+
+  // The agents of the stations are set up in their settings; the stations are needed for the link
+  const stationIds = ref<string[]>([])
+  const settingsPage = computed(() => agentSettingsPage(stationIds.value))
+  onMounted(async () => {
+    void onlineAgentsStore.refresh()
+    try {
+      stationIds.value = (await useStationsStore().getStations()).map((station) => station.id)
+    } catch (error) {
+      console.warn('Rig: unable to load the stations', error)
+    }
+  })
+
+  function connect(agent: AgentSessionDetail | null) {
+    if (!agent) return
+    // After a failed connection, the old one is closed first
+    if (agentConnectionState.value.state !== ConnectionState.NOT_CONNECTED) agentConnectionStore.disconnectFromAgent()
+    agentConnectionStore.connectToAgent(agent)
+  }
   const overlay = computed(() => rigOverlay({
     state: agentConnectionState.value.state,
     agentName: agentConnectionState.value.agent?.name ?? null,
     ...agentConnectionState.value.progress,
     transceiverReady: transceiverCapabilities.value !== null,
+    agentsOnline: agents.value.length,
   }))
 
   function stepColor(status: StepStatus): string | undefined {
@@ -120,6 +171,14 @@
   position: relative
   height: 100%
   min-height: calc(100vh - 64px)
+
+// The same shape as the list of the agents, in place of it
+.set-up-agent
+  height: 56px !important
+  justify-content: flex-start
+
+.set-up-agent :deep(.v-btn__append)
+  margin-inline-start: auto
 
 .step
   display: flex

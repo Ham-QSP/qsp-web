@@ -51,9 +51,17 @@
 import {useInputDispatcherStore} from '@/stores/inputDispatcher'
 import {usePreferencesStore} from '@/stores/preferences'
 import {useAuthentStore} from '@/stores/authent'
+import {useOnlineAgentsStore} from '@/stores/onlineAgents'
 
 const inputDispatcherStore = useInputDispatcherStore()
 const authentStore = useAuthentStore()
+const onlineAgentsStore = useOnlineAgentsStore()
+
+// The online agents are followed while the user is signed in
+watch(() => authentStore.isAuthenticated(), (authenticated) => {
+  if (authenticated) onlineAgentsStore.start()
+  else onlineAgentsStore.stop()
+}, {immediate: true})
 
 function handleKeydown(event: KeyboardEvent) {
   inputDispatcherStore.dispatchKeyboardEvent(event)
