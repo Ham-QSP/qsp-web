@@ -39,6 +39,8 @@
         size="large"
         variant="outlined"
         :href="docsHome"
+        target="_blank"
+        rel="noopener noreferrer"
       >
         Read the docs
       </v-btn>

@@ -55,6 +55,8 @@
             <a
               v-if="step.doc"
               :href="step.doc.href"
+              target="_blank"
+              rel="noopener noreferrer"
               class="text-primary"
             >{{ step.doc.text }}</a>
           </v-list-item-subtitle>
