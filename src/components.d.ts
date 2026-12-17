@@ -21,7 +21,6 @@ declare module 'vue' {
     HowItWorksDiagram: typeof import('./components/home/HowItWorksDiagram.vue')['default']
     LoggedInCard: typeof import('./components/login/LoggedInCard.vue')['default']
     LoginButton: typeof import('./components/login/LoginButton.vue')['default']
-    OpenSourceBand: typeof import('./components/home/OpenSourceBand.vue')['default']
     PreferencesSettings: typeof import('./components/settings/preferences/PreferencesSettings.vue')['default']
     ProfileSettings: typeof import('./components/settings/profile/ProfileSettings.vue')['default']
     RouterLink: typeof import('vue-router')['RouterLink']

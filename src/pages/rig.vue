@@ -28,15 +28,13 @@
     >
       <v-card
         v-if="overlay"
-        class="text-center pa-4"
-        max-width="480"
+        class="connection-card text-center pa-4"
       >
         <v-icon
-          v-if="overlay.steps.length === 0"
-          icon="mdi-radio-off"
+          :icon="connecting ? 'mdi-radio' : 'mdi-radio-off'"
           size="40"
-          color="warning"
-          class="mb-2"
+          :color="connecting ? 'primary' : 'warning'"
+          class="align-self-center mb-2"
         />
         <v-card-title class="text-wrap">
           {{ overlay.title }}
@@ -151,6 +149,12 @@
     agentsOnline: agents.value.length,
   }))
 
+  // A connection under way, with no failed step: the radio shows without its bar
+  const connecting = computed(() => {
+    const steps = overlay.value?.steps ?? []
+    return steps.length > 0 && steps.every((step) => step.status !== 'failed')
+  })
+
   function stepColor(status: StepStatus): string | undefined {
     if (status === 'done') return 'success'
     if (status === 'active') return 'primary'
@@ -179,6 +183,15 @@
 
 .set-up-agent :deep(.v-btn__append)
   margin-inline-start: auto
+
+// A fixed width and a minimal height, so that the card keeps its size when the steps of the connection show;
+// the content is centered in the height
+.connection-card
+  width: min(540px, calc(100vw - 32px))
+  min-height: 300px
+  display: flex
+  flex-direction: column
+  justify-content: center
 
 .step
   display: flex

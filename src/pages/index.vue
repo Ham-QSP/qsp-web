@@ -19,5 +19,4 @@
   <HomeHero />
   <HowItWorks />
   <GetStartedBox />
-  <OpenSourceBand />
 </template>
