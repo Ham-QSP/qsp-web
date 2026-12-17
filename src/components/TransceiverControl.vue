@@ -22,14 +22,20 @@ import tokens from '@ham-qsp/qsp-style/tokens.json'
 import {Direction, Edge, FlexDirection, loadYoga, Wrap, type Config, type Node, type Yoga} from 'yoga-layout/load'
 import {absoluteRect, hitTest, type HitBox, type Rect} from '@/rig/displayHitTest'
 import {
-  advanceFrequency,
+  barReach,
+  type BarReach,
   createSendThrottle,
-  type DragProgress,
+  dragAxis,
+  type DragAxis,
+  type DragAxisMode,
+  dragFrame,
   dragSpeed,
-  formatStep,
+  type DragState,
+  type FrequencyLimits,
   frequencyLimits,
-  MAX_DRAG_DISTANCE,
+  horizontalSpanForMode,
 } from '@/rig/frequencyDrag'
+import FrequencySlider from '@/components/rig/FrequencySlider.vue'
 
 const props = withDefaults(defineProps<{
   backgroundColor?: string
@@ -39,6 +45,8 @@ const props = withDefaults(defineProps<{
   highlightTextColor?: string
   alertColor?: string
   warningColor?: string
+  /** The axes of a drag on the frequency: one locked by the first move, or both at once. */
+  dragAxisMode?: DragAxisMode
 }>(), {
   backgroundColor: tokens.color.background,
   primaryTextColor: tokens.color.text,
@@ -47,6 +55,7 @@ const props = withDefaults(defineProps<{
   highlightTextColor: tokens.color.onPrimary,
   alertColor: tokens.color.error,
   warningColor: tokens.color.warning,
+  dragAxisMode: 'locked',
 })
 
 const canvas = ref<HTMLCanvasElement | null>(null)
@@ -262,8 +271,13 @@ interface FrequencyDrag {
   pointerId: number
   originX: number
   originY: number
+  pointerX: number
   pointerY: number
-  progress: DragProgress
+  reach: BarReach
+  limits: FrequencyLimits | null
+  state: DragState
+  /** The frequency shown, sent at the release. */
+  frequency: number
   lastTime: number
   frame: number
   throttle: ReturnType<typeof createSendThrottle<number>>
@@ -271,8 +285,20 @@ interface FrequencyDrag {
 
 let drag: FrequencyDrag | null = null
 /** What the slider shows; null when no drag is under way. */
-const slider = ref<{x: number, y: number, offset: number} | null>(null)
-const sliderSpeed = computed(() => slider.value ? dragSpeed(slider.value.offset, mode.value) : null)
+const slider = ref<{
+  x: number
+  y: number
+  axis: DragAxis
+  dx: number
+  dy: number
+  reach: BarReach
+  offset: number
+} | null>(null)
+const sliderSpeed = computed(() => {
+  if (!slider.value || slider.value.axis === 'horizontal') return null
+  return dragSpeed(slider.value.dy, mode.value)
+})
+const sliderSpan = computed(() => horizontalSpanForMode(mode.value).span)
 
 function onPointerDown(event: PointerEvent) {
   const part = partAt(event)
@@ -282,25 +308,32 @@ function onPointerDown(event: PointerEvent) {
 
   event.preventDefault()
   canvas.value?.setPointerCapture(event.pointerId)
+  const start = vfoState.value.frequency
+  const reach = barReach(event.clientX, window.innerWidth)
   drag = {
     pointerId: event.pointerId,
     originX: event.clientX,
     originY: event.clientY,
+    pointerX: event.clientX,
     pointerY: event.clientY,
-    progress: {frequency: vfoState.value.frequency, carry: 0},
+    reach,
+    limits: frequencyLimits(start, transceiverCapabilities.value?.rxFrequencyRanges ?? []),
+    state: {axis: dragAxis(null, props.dragAxisMode, 0, 0), base: {frequency: start, carry: 0}},
+    frequency: start,
     lastTime: performance.now(),
-    frame: requestAnimationFrame(dragFrame),
+    frame: requestAnimationFrame(onDragFrame),
     throttle: createSendThrottle<number>(SEND_INTERVAL),
   }
-  dragFrequency.value = drag.progress.frequency
-  slider.value = {x: event.clientX, y: event.clientY, offset: 0}
+  dragFrequency.value = start
+  slider.value = {x: event.clientX, y: event.clientY, axis: drag.state.axis, dx: 0, dy: 0, reach, offset: 0}
 }
 
 function onPointerMove(event: PointerEvent) {
   if (drag !== null) {
     if (event.pointerId !== drag.pointerId) return
+    drag.pointerX = event.clientX
     drag.pointerY = event.clientY
-    slider.value = {x: drag.originX, y: drag.originY, offset: drag.originY - event.clientY}
+    drag.state.axis = dragAxis(drag.state.axis, props.dragAxisMode, event.clientX - drag.originX, drag.originY - event.clientY)
     return
   }
   hovered.value = partAt(event)
@@ -320,23 +353,27 @@ function onPointerCancel(event: PointerEvent) {
   pressedPart = null
 }
 
-/** Moves the frequency for the time elapsed since the last frame, whatever the refresh rate of the screen. */
-function dragFrame(now: number) {
+/**
+ * One frame of the drag: the vertical lever moves the frequency for the time elapsed, whatever the refresh rate of the
+ * screen, and the horizontal bar adds the offset of its position.
+ */
+function onDragFrame(now: number) {
   if (drag === null) return
   const elapsed = Math.min(0.1, Math.max(0, (now - drag.lastTime) / 1000))
   drag.lastTime = now
 
-  const speed = dragSpeed(drag.originY - drag.pointerY, mode.value)
-  const ranges = transceiverCapabilities.value?.rxFrequencyRanges ?? []
-  const limits = frequencyLimits(drag.progress.frequency, ranges)
-  const progress = advanceFrequency(drag.progress, speed, elapsed, limits)
-  if (progress.frequency !== drag.progress.frequency) {
-    dragFrequency.value = progress.frequency
-    const toSend = drag.throttle.offer(progress.frequency, now)
+  const dx = drag.pointerX - drag.originX
+  const dy = drag.originY - drag.pointerY
+  const frame = dragFrame(drag.state, {dx, dy, reach: drag.reach, mode: mode.value, limits: drag.limits}, elapsed)
+  drag.state = frame.state
+  if (frame.frequency !== drag.frequency) {
+    drag.frequency = frame.frequency
+    dragFrequency.value = frame.frequency
+    const toSend = drag.throttle.offer(frame.frequency, now)
     if (toSend !== null) agentControlStore.setFrequency(toSend)
   }
-  drag.progress = progress
-  drag.frame = requestAnimationFrame(dragFrame)
+  slider.value = {x: drag.originX, y: drag.originY, axis: frame.state.axis, dx, dy, reach: drag.reach, offset: frame.offset}
+  drag.frame = requestAnimationFrame(onDragFrame)
 }
 
 /** Stops the drag: the last frequency goes to the agent, and the display follows the agent again. */
@@ -346,7 +383,7 @@ function endDrag() {
   const last = drag.throttle.flush()
   if (last !== null) agentControlStore.setFrequency(last)
   // Shown until the agent tells its own frequency, so that the display does not jump back
-  if (vfoState.value !== null) vfoState.value.frequency = drag.progress.frequency
+  if (vfoState.value !== null) vfoState.value.frequency = drag.frequency
   if (canvas.value?.hasPointerCapture(drag.pointerId)) canvas.value.releasePointerCapture(drag.pointerId)
   drag = null
   dragFrequency.value = null
@@ -354,25 +391,13 @@ function endDrag() {
   pressedPart = null
 }
 
-/** The cursor of the canvas: a vertical drag on the frequency, a click on the mode. */
+/** The cursor of the canvas: a drag on the frequency, a click on the mode. */
 const cursor = computed(() => {
-  if (slider.value !== null || hovered.value === 'frequency') return 'ns-resize'
+  if (slider.value?.axis === 'vertical') return 'ns-resize'
+  if (slider.value?.axis === 'horizontal') return 'ew-resize'
+  if (slider.value !== null || hovered.value === 'frequency') return 'move'
   if (hovered.value === 'mode') return 'pointer'
   return 'default'
-})
-
-/** The slider in pixels: the track spans the maximal distance on each side of the point of the press. */
-const sliderStyle = computed(() => slider.value && {
-  left: `${slider.value.x}px`,
-  top: `${slider.value.y}px`,
-  // Out of the application, the slider takes its colors from the display rather than from the theme
-  '--slider-color': props.highlightColor,
-  '--slider-text-color': props.highlightTextColor,
-  '--slider-track-color': props.secondaryTextColor,
-})
-const thumbOffset = computed(() => {
-  if (!slider.value) return 0
-  return Math.max(-MAX_DRAG_DISTANCE, Math.min(MAX_DRAG_DISTANCE, slider.value.offset))
 })
 
 onMounted(async () => {
@@ -411,34 +436,15 @@ watch(mode, () => drawDisplay())
     @pointerleave="hovered = null"
     @contextmenu.prevent
   />
-  <!-- In the body, so that the slider is not cut by the canvas: it is taller than the display -->
-  <Teleport to="body">
-    <div
-      v-if="slider && sliderSpeed"
-      class="frequency-slider"
-      :style="sliderStyle"
-      aria-hidden="true"
-    >
-      <div class="track" />
-      <div
-        class="fill"
-        :class="{down: thumbOffset < 0}"
-        :style="{height: `${Math.abs(thumbOffset)}px`, opacity: 0.35 + 0.65 * sliderSpeed.intensity}"
-      />
-      <div class="center" />
-      <div
-        class="thumb"
-        :style="{transform: `translate(-50%, calc(-50% - ${thumbOffset}px))`}"
-      />
-      <div
-        v-if="sliderSpeed.step > 0"
-        class="step-label"
-        :style="{transform: `translateY(calc(-50% - ${thumbOffset}px))`}"
-      >
-        {{ sliderSpeed.direction > 0 ? '▲' : '▼' }} {{ formatStep(sliderSpeed.step) }}
-      </div>
-    </div>
-  </Teleport>
+  <FrequencySlider
+    v-if="slider"
+    v-bind="slider"
+    :speed="sliderSpeed"
+    :span="sliderSpan"
+    :color="highlightColor"
+    :text-color="highlightTextColor"
+    :track-color="secondaryTextColor"
+  />
   <v-container class="">
     <v-responsive
       class="align-centerfill-height mx-auto"
@@ -468,63 +474,4 @@ canvas
   user-select: none
   -webkit-user-select: none
   -webkit-touch-callout: none
-
-// Centered on the point of the press; the track spans the maximal distance up and down
-$track-length: 420px
-
-.frequency-slider
-  position: fixed
-  width: 0
-  height: 0
-  z-index: 3000
-  pointer-events: none
-
-  .track, .fill, .center, .thumb, .step-label
-    position: absolute
-
-  .track
-    left: -4px
-    top: calc(#{$track-length} / -2)
-    width: 8px
-    height: $track-length
-    border-radius: 4px
-    background: var(--slider-track-color)
-    opacity: 0.4
-
-  .fill
-    left: -4px
-    bottom: 0
-    width: 8px
-    border-radius: 4px
-    background: var(--slider-color)
-
-    &.down
-      bottom: auto
-      top: 0
-
-  .center
-    left: -12px
-    top: -1px
-    width: 24px
-    height: 2px
-    background: var(--slider-track-color)
-
-  .thumb
-    left: 0
-    top: 0
-    width: 44px
-    height: 44px
-    border-radius: 50%
-    border: 3px solid var(--slider-color)
-    background: color-mix(in srgb, var(--slider-color) 20%, transparent)
-
-  .step-label
-    left: 34px
-    top: 0
-    white-space: nowrap
-    padding: 2px 8px
-    border-radius: 4px
-    font-weight: bold
-    color: var(--slider-text-color)
-    background: var(--slider-color)
 </style>

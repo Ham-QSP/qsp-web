@@ -19,9 +19,15 @@ import {test} from 'node:test'
 import assert from 'node:assert/strict'
 import {
   advanceFrequency,
+  barReach,
   createSendThrottle,
+  DEAD_ZONE,
+  dragAxis,
+  dragFrame,
   dragSpeed,
+  formatOffset,
   formatStep,
+  horizontalOffset,
   frequencyLimits,
   MAX_DRAG_DISTANCE,
   stepFrequency,
@@ -120,4 +126,116 @@ test('the steps read in Hz, kHz or MHz', () => {
   assert.equal(formatStep(1_000), '1 kHz')
   assert.equal(formatStep(12_500), '12.5 kHz')
   assert.equal(formatStep(10_000_000), '10 MHz')
+})
+
+test('locked: the first move out of the dead zone picks the axis and keeps it', () => {
+  assert.equal(dragAxis(null, 'locked', 5, 5), null)
+  assert.equal(dragAxis(null, 'locked', 20, 5), 'horizontal')
+  assert.equal(dragAxis(null, 'locked', -20, 5), 'horizontal')
+  assert.equal(dragAxis(null, 'locked', 5, -20), 'vertical')
+  assert.equal(dragAxis(null, 'locked', 15, 15), 'vertical')
+  assert.equal(dragAxis('horizontal', 'locked', 0, 100), 'horizontal')
+  assert.equal(dragAxis('vertical', 'locked', 100, 0), 'vertical')
+})
+
+test('locked: back at the center, the axis is free again for the other one', () => {
+  assert.equal(dragAxis('vertical', 'locked', 3, -4), null)
+  assert.equal(dragAxis('horizontal', 'locked', 0, 0), null)
+  assert.equal(dragAxis(null, 'locked', 0, 40), 'vertical')
+  assert.equal(dragAxis(null, 'locked', -40, 0), 'horizontal')
+})
+
+test('locked: a vertical drag, back at the center, then a horizontal one starts from the new frequency', () => {
+  const reach = {left: 150, right: 150}
+  const input = {reach, mode: 'USB', limits: null}
+  let state = {axis: dragAxis(null, 'locked', 0, 30), base: {frequency: 14_074_000, carry: 0}}
+  let frame = dragFrame(state, {...input, dx: 0, dy: 30}, 1)
+  const moved = frame.frequency
+  assert.ok(moved > 14_074_000)
+  state = {...frame.state, axis: dragAxis(frame.state.axis, 'locked', 0, 0)}
+  frame = dragFrame(state, {...input, dx: 0, dy: 0}, 1)
+  assert.equal(frame.frequency, moved)
+  state = {...frame.state, axis: dragAxis(frame.state.axis, 'locked', 150, 0)}
+  assert.equal(state.axis, 'horizontal')
+  frame = dragFrame(state, {...input, dx: 150, dy: 0}, 1)
+  assert.equal(frame.frequency, moved + 5_000)
+})
+
+test('combined: both axes at once', () => {
+  assert.equal(dragAxis(null, 'combined', 0, 0), 'both')
+})
+
+test('the bar reaches the edge of the screen, within bounds', () => {
+  assert.deepEqual(barReach(500, 1000), {left: 150, right: 150})
+  assert.deepEqual(barReach(100, 1000), {left: 84, right: 150})
+  assert.deepEqual(barReach(20, 400), {left: 60, right: 150})
+  assert.deepEqual(barReach(350, 400), {left: 150, right: 60})
+})
+
+test('the horizontal offset grows with the position, progressively', () => {
+  const reach = {left: 150, right: 150}
+  assert.equal(horizontalOffset(0, reach, 'USB'), 0)
+  assert.equal(horizontalOffset(DEAD_ZONE, reach, 'USB'), 0)
+  assert.equal(horizontalOffset(150, reach, 'USB'), 5_000)
+  assert.equal(horizontalOffset(-150, reach, 'USB'), -5_000)
+  assert.equal(horizontalOffset(400, reach, 'USB'), 5_000)
+  const half = horizontalOffset(DEAD_ZONE + (150 - DEAD_ZONE) / 2, reach, 'USB')
+  assert.equal(half, 1_250)
+  assert.equal(horizontalOffset(-(DEAD_ZONE + (150 - DEAD_ZONE) / 2), reach, 'USB'), -1_250)
+})
+
+test('the horizontal offset follows the mode, at most 200 kHz', () => {
+  const reach = {left: 150, right: 150}
+  assert.equal(horizontalOffset(150, reach, 'AM'), 20_000)
+  assert.equal(horizontalOffset(150, reach, 'FM'), 100_000)
+  assert.equal(horizontalOffset(150, reach, 'WFM'), 200_000)
+  assert.equal(horizontalOffset(80, reach, 'FM') % 12_500, 0)
+  assert.equal(horizontalOffset(77, reach, 'USB') % 10, 0)
+})
+
+test('a short side of the bar reaches the whole offset', () => {
+  assert.equal(horizontalOffset(-60, {left: 60, right: 150}, 'USB'), -5_000)
+  assert.equal(horizontalOffset(60, {left: 60, right: 150}, 'USB') < 5_000, true)
+})
+
+test('horizontal: the frequency is the one of the press plus the offset, back at the center it is the same', () => {
+  const state = {axis: 'horizontal' as const, base: {frequency: 14_074_000, carry: 0}}
+  const input = {dx: 150, dy: 100, reach: {left: 150, right: 150}, mode: 'USB', limits: null}
+  const right = dragFrame(state, input, 1)
+  assert.equal(right.frequency, 14_079_000)
+  assert.equal(right.offset, 5_000)
+  assert.equal(right.state.base.frequency, 14_074_000)
+  assert.equal(dragFrame(right.state, {...input, dx: 0}, 1).frequency, 14_074_000)
+})
+
+test('vertical: the bar adds nothing', () => {
+  const state = {axis: 'vertical' as const, base: {frequency: 14_074_000, carry: 0}}
+  const frame = dragFrame(state, {dx: 150, dy: 20, reach: {left: 150, right: 150}, mode: 'USB', limits: null}, 1)
+  assert.equal(frame.offset, 0)
+  assert.ok(frame.frequency > 14_074_000)
+  assert.equal(frame.frequency, frame.state.base.frequency)
+})
+
+test('combined: the lever moves the base, the bar adds its offset, within the limits', () => {
+  const state = {axis: 'both' as const, base: {frequency: 7_195_000, carry: 0}}
+  const input = {dx: -150, dy: 20, reach: {left: 150, right: 150}, mode: 'USB', limits: {lower: 7_000_000, upper: 7_200_000}}
+  const frame = dragFrame(state, input, 1)
+  assert.ok(frame.state.base.frequency > 7_195_000)
+  assert.equal(frame.frequency, frame.state.base.frequency - 5_000)
+  const up = dragFrame(state, {...input, dx: 150}, 1)
+  assert.equal(up.frequency, 7_200_000)
+})
+
+test('no axis yet: nothing moves', () => {
+  const state = {axis: null, base: {frequency: 14_074_000, carry: 0}}
+  const frame = dragFrame(state, {dx: 5, dy: 5, reach: {left: 150, right: 150}, mode: 'USB', limits: null}, 1)
+  assert.equal(frame.frequency, 14_074_000)
+})
+
+test('the offsets read with their sign', () => {
+  assert.equal(formatOffset(0), '0 Hz')
+  assert.equal(formatOffset(1_230), '+1.23 kHz')
+  assert.equal(formatOffset(-200), '−200 Hz')
+  assert.equal(formatOffset(12_500), '+12.5 kHz')
+  assert.equal(formatOffset(-200_000), '−200 kHz')
 })

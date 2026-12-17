@@ -15,6 +15,7 @@ declare module 'vue' {
     AgentDetailSettings: typeof import('./components/settings/station/AgentDetailSettings.vue')['default']
     AppFooter: typeof import('./components/AppFooter.vue')['default']
     DocsButton: typeof import('./components/home/DocsButton.vue')['default']
+    FrequencySlider: typeof import('./components/rig/FrequencySlider.vue')['default']
     GetStartedBox: typeof import('./components/home/GetStartedBox.vue')['default']
     HomeHero: typeof import('./components/home/HomeHero.vue')['default']
     HowItWorks: typeof import('./components/home/HowItWorks.vue')['default']

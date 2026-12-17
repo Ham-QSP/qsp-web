@@ -16,12 +16,20 @@
  */
 
 /**
- * Tuning by dragging on the frequency of the display: the distance from the point of the press sets the speed, as a
- * lever. Above the point the frequency goes up, below it goes down; the farther, the larger the step and the faster.
+ * Tuning by dragging on the frequency of the display.
+ *
+ * Vertically, the distance from the point of the press sets the speed, as a lever: above the point the frequency goes
+ * up, below it goes down; the farther, the larger the step and the faster.
+ *
+ * Horizontally, the position on the bar sets an offset from the frequency of the press: to the right it goes up, to
+ * the left it goes down, and back at the center it is the frequency of the press again.
+ *
+ * The axes are either locked (the first move out of the dead zone picks one, until the pointer comes back to the
+ * center) or combined (the vertical lever moves the base, the horizontal bar adds its offset).
  */
 
 /** Distances in CSS pixels from the point of the press. */
-const DEAD_ZONE = 12
+export const DEAD_ZONE = 12
 
 /** The tiers of the speed: up to `until` pixels, `minRate` to `maxRate` steps per second, the step of `stepIndex`. */
 interface Tier {
@@ -139,8 +147,7 @@ export function advanceFrequency(
     carry -= 1
     frequency = stepFrequency(frequency, speed.direction, speed.step)
   }
-  if (limits) frequency = Math.min(limits.upper, Math.max(limits.lower, frequency))
-  return {frequency, carry}
+  return {frequency: withinLimits(frequency, limits), carry}
 }
 
 /** Sends at most one value per interval; the last value held back goes out with flush. */
@@ -166,6 +173,128 @@ export function createSendThrottle<T>(interval: number) {
       return value
     },
   }
+}
+
+/** The axes of a drag: one locked by the first move, or both at once. */
+export type DragAxisMode = 'locked' | 'combined'
+/** The axis of a drag: null while the pointer is in the dead zone, in the locked mode. */
+export type DragAxis = 'vertical' | 'horizontal' | 'both' | null
+
+/**
+ * The axis once the pointer moved, in the locked mode: the move out of the dead zone picks the axis it is the most
+ * along, and keeps it until the pointer comes back to the center, which frees it for the other axis. At the center
+ * nothing moves (no speed, no offset), so the frequency does not jump.
+ */
+export function dragAxis(current: DragAxis, axisMode: DragAxisMode, dx: number, dy: number): DragAxis {
+  if (axisMode === 'combined') return 'both'
+  if (Math.hypot(dx, dy) <= DEAD_ZONE) return null
+  if (current !== null) return current
+  return Math.abs(dx) > Math.abs(dy) ? 'horizontal' : 'vertical'
+}
+
+/** The offset of the horizontal bar at its ends, and the value it is rounded to, by kind of mode. */
+export interface HorizontalSpan {
+  span: number
+  step: number
+}
+
+const NARROW_SPAN: HorizontalSpan = {span: 5_000, step: 10}
+const AM_SPAN: HorizontalSpan = {span: 20_000, step: 100}
+const FM_SPAN: HorizontalSpan = {span: 100_000, step: 12_500}
+const WIDE_FM_SPAN: HorizontalSpan = {span: 200_000, step: 10_000}
+
+export function horizontalSpanForMode(mode: string): HorizontalSpan {
+  if (mode === 'WFM') return WIDE_FM_SPAN
+  if (FM_MODES.has(mode)) return FM_SPAN
+  if (AM_MODES.has(mode)) return AM_SPAN
+  return NARROW_SPAN
+}
+
+/** The length of the bar on each side of the point of the press, in CSS pixels. */
+export interface BarReach {
+  left: number
+  right: number
+}
+
+const MAX_REACH = 150
+const MIN_REACH = 60
+const SCREEN_MARGIN = 16
+
+/**
+ * The length of the bar on each side: up to the edge of the screen, so that a press near an edge still reaches the
+ * whole offset on that side, with a shorter bar.
+ */
+export function barReach(pressX: number, screenWidth: number): BarReach {
+  const side = (room: number) => Math.max(MIN_REACH, Math.min(MAX_REACH, room - SCREEN_MARGIN))
+  return {left: side(pressX), right: side(screenWidth - pressX)}
+}
+
+/**
+ * The offset in Hz for a horizontal distance from the point of the press, positive to the right. Progressive, fine
+ * near the center and coarse at the ends; past the end of the bar it stays at the end.
+ */
+export function horizontalOffset(dx: number, reach: BarReach, mode: string): number {
+  const {span, step} = horizontalSpanForMode(mode)
+  const length = (dx > 0 ? reach.right : reach.left) - DEAD_ZONE
+  const distance = Math.max(0, Math.abs(dx) - DEAD_ZONE)
+  if (distance === 0 || length <= 0) return 0
+  const ratio = Math.min(1, distance / length)
+  const offset = Math.round(span * ratio * ratio / step) * step
+  return dx > 0 ? offset : -offset
+}
+
+/** A frequency within the limits, when there are some. */
+export function withinLimits(frequency: number, limits: FrequencyLimits | null): number {
+  return limits ? Math.min(limits.upper, Math.max(limits.lower, frequency)) : frequency
+}
+
+/** Where a drag is: the base the vertical lever moves, and the offset of the horizontal bar. */
+export interface DragState {
+  axis: DragAxis
+  base: DragProgress
+}
+
+/** Where the pointer is, from the point of the press: dx to the right, dy upwards. */
+export interface DragInput {
+  dx: number
+  dy: number
+  reach: BarReach
+  mode: string
+  limits: FrequencyLimits | null
+}
+
+export interface DragFrame {
+  state: DragState
+  /** The offset of the horizontal bar, in Hz. */
+  offset: number
+  /** The frequency to show and send. */
+  frequency: number
+}
+
+/** One frame of a drag: the vertical lever moves the base for the time elapsed, the bar adds its offset. */
+export function dragFrame(state: DragState, input: DragInput, elapsed: number): DragFrame {
+  const vertical = state.axis === 'vertical' || state.axis === 'both'
+  const horizontal = state.axis === 'horizontal' || state.axis === 'both'
+  const base = vertical
+    ? advanceFrequency(state.base, dragSpeed(input.dy, input.mode), elapsed, input.limits)
+    : state.base
+  const offset = horizontal ? horizontalOffset(input.dx, input.reach, input.mode) : 0
+  return {
+    state: {axis: state.axis, base},
+    offset,
+    frequency: withinLimits(base.frequency + offset, input.limits),
+  }
+}
+
+/** An offset for people: +1.23 kHz, −200 Hz, 0 Hz. */
+export function formatOffset(offset: number): string {
+  if (offset === 0) return '0 Hz'
+  const sign = offset > 0 ? '+' : '−'
+  const value = Math.abs(offset)
+  const trim = (number: number) => Number(number.toFixed(3)).toString()
+  if (value >= 1_000_000) return `${sign}${trim(value / 1_000_000)} MHz`
+  if (value >= 1_000) return `${sign}${trim(value / 1_000)} kHz`
+  return `${sign}${value} Hz`
 }
 
 /** A step for people: 10 Hz, 12.5 kHz, 1 MHz. */
