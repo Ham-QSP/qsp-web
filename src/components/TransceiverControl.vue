@@ -20,6 +20,7 @@ import {storeToRefs} from 'pinia'
 import {useAgentControlStore} from '@/stores/agentControl'
 import tokens from '@ham-qsp/qsp-style/tokens.json'
 import {Direction, Edge, FlexDirection, loadYoga, Wrap, type Config, type Node, type Yoga} from 'yoga-layout/load'
+import {absoluteRect, hitTest, type HitBox, type Rect} from '@/rig/displayHitTest'
 
 const props = withDefaults(defineProps<{
   backgroundColor?: string
@@ -66,6 +67,11 @@ const layoutParameter: LayoutParameter = {
 
 let resizeObserver: ResizeObserver | null = null
 let yoga: Yoga | null = null
+
+/** The clickable parts of the display. */
+type DisplayPart = 'mode'
+/** The clickable parts, as last drawn. */
+let hitBoxes: HitBox<DisplayPart>[] = []
 
 interface LayoutParameter {
   rootMargin: number
@@ -115,23 +121,26 @@ function drawDisplay() {
   context.fillStyle = props.backgroundColor
   context.fillRect(0, 0, cssWidth, cssHeight)
 
+  hitBoxes = []
   if (!yoga) return
 
   const displayLayout = buildDisplayLayout(yoga, cssWidth, cssHeight, layoutParameter)
 
   try {
-    const rootLayout = displayLayout.rootNode.getComputedLayout()
+    const rootRect = absoluteRect(displayLayout.rootNode)
 
     context.save()
     context.strokeStyle = props.secondaryTextColor
     context.globalAlpha = 0.38
     context.lineWidth = 2
-    context.strokeRect(rootLayout.left, rootLayout.top, rootLayout.width, rootLayout.height)
+    context.strokeRect(rootRect.left, rootRect.top, rootRect.width, rootRect.height)
     context.restore()
 
     if (vfoState.value != null) {
-      drawDisplayFrequency(context, displayLayout.frequencyNode);
-      drawMode(context, displayLayout.modeContainerNode, displayLayout.modeNode);
+      drawDisplayFrequency(context, absoluteRect(displayLayout.frequencyNode))
+      const modeRect = absoluteRect(displayLayout.modeNode)
+      drawMode(context, modeRect)
+      hitBoxes = [{id: 'mode', ...modeRect}]
     }
   } finally {
     displayLayout.rootNode.freeRecursive()
@@ -199,8 +208,7 @@ function estimateFontHeightForWidth(
   return Math.max(1, Math.floor(baseFontHeight * width / measuredWidth))
 }
 
-function drawDisplayFrequency(context: CanvasRenderingContext2D, frequencyNode: Node) {
-  const layout = frequencyNode.getComputedLayout()
+function drawDisplayFrequency(context: CanvasRenderingContext2D, layout: Rect) {
   const fontHeight = estimateFontHeightForWidth(context, layout.width, frequency.value, displayFont)
 
   context.font = `${fontHeight}px ${displayFont}`
@@ -209,13 +217,12 @@ function drawDisplayFrequency(context: CanvasRenderingContext2D, frequencyNode: 
   context.fillStyle = props.primaryTextColor
   context.fillText(frequency.value, layout.left, layout.top)
 }
-function drawMode(context: CanvasRenderingContext2D, modeContainerNode: Node, modeNode: Node) {
-  const containerLayout = modeContainerNode.getComputedLayout()
-  const modeLayout = modeNode.getComputedLayout()
-  const modeLeft = containerLayout.left + modeLayout.left
-  const modeTop = containerLayout.top + modeLayout.top
+function drawMode(context: CanvasRenderingContext2D, modeLayout: Rect) {
+  const modeLeft = modeLayout.left
+  const modeTop = modeLayout.top
 
   context.fillStyle = props.highlightColor
+  context.beginPath()
   context.roundRect(modeLeft, modeTop, modeLayout.width, modeLayout.height, 5)
   context.fill()
   context.font = `bold 16px ${displayFont}`
@@ -223,6 +230,22 @@ function drawMode(context: CanvasRenderingContext2D, modeContainerNode: Node, mo
   context.textBaseline = 'middle'
   context.fillStyle = props.highlightTextColor
   context.fillText(mode.value, modeLeft + modeLayout.width / 2, modeTop + modeLayout.height / 2)
+}
+
+/** The part of the display under the pointer; offsetX and offsetY are CSS pixels, as the layout. */
+function partAt(event: PointerEvent | MouseEvent): DisplayPart | null {
+  return hitTest(hitBoxes, event.offsetX, event.offsetY)
+}
+
+const hovered = ref<DisplayPart | null>(null)
+
+function onPointerMove(event: PointerEvent) {
+  hovered.value = partAt(event)
+}
+
+function onClick(event: MouseEvent) {
+  const part = partAt(event)
+  if (part === 'mode') agentControlStore.selectNextMode()
 }
 
 onMounted(async () => {
@@ -248,7 +271,14 @@ watch(mode, () => drawDisplay())
 </script>
 
 <template>
-  <canvas ref="canvas" class="transceiver-control" />
+  <canvas
+    ref="canvas"
+    class="transceiver-control"
+    :class="{clickable: hovered !== null}"
+    @pointermove="onPointerMove"
+    @pointerleave="hovered = null"
+    @click="onClick"
+  />
   <v-container class="">
     <v-responsive
       class="align-centerfill-height mx-auto"
@@ -268,6 +298,9 @@ watch(mode, () => drawDisplay())
   width: 100%
   height: 300px
   overflow: hidden
+
+canvas.clickable
+  cursor: pointer
 
 canvas
   display: block
