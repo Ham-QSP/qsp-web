@@ -19,6 +19,7 @@ import {create, fromBinary, toBinary} from "@bufbuild/protobuf";
 import {
   AgentControlMessageSchema,
   TrxAntenna,
+  TrxFilterMessageSchema,
   TrxFrequencyMessageSchema,
   TrxModeMessageSchema,
   TrxVfoFlag,
@@ -27,7 +28,9 @@ import {
   TrxVfoMode,
   type TrxCapabilitiesMessage,
   type RigFrequencyRangeMessage,
+  type TrxModeFilters,
 } from "@ham-qsp/proto-files";
+import type {ModeFilters} from "@/rig/filterWidth";
 
 export enum VfoMode {
   AM = "AM",
@@ -69,6 +72,8 @@ export enum VfoMode {
 export interface VfoState {
   frequency: number
   mode: VfoMode
+  /** The width of the receive filter in Hz; null until the agent tells it. */
+  filterWidth: number | null
 }
 
 export interface TransceiverFrequencyRange {
@@ -87,6 +92,8 @@ export interface TransceiverCapabilities {
   manufacturerName: string
   rxFrequencyRanges: TransceiverFrequencyRange[]
   txFrequencyRanges: TransceiverFrequencyRange[]
+  /** The receive filter widths of each mode; a mode that is not listed has no choice of filter. */
+  filters: ModeFilters[]
 }
 
 const vfoModeByTrxMode: Partial<Record<TrxVfoMode, VfoMode>> = {
@@ -177,6 +184,12 @@ function mapFrequencyRange(range: RigFrequencyRangeMessage): TransceiverFrequenc
   }
 }
 
+function mapModeFilters(filters: TrxModeFilters): ModeFilters | null {
+  const mode = vfoModeByTrxMode[filters.mode]
+  if (mode === undefined) return null
+  return {mode, normalWidthHz: filters.normalWidthHz, widthsHz: [...filters.widthsHz]}
+}
+
 function mapTransceiverCapabilities(capabilities: TrxCapabilitiesMessage): TransceiverCapabilities {
   return {
     rigModel: capabilities.rigModel,
@@ -184,6 +197,9 @@ function mapTransceiverCapabilities(capabilities: TrxCapabilitiesMessage): Trans
     manufacturerName: capabilities.manufacturerName,
     rxFrequencyRanges: capabilities.rxFrequencyRanges.map(mapFrequencyRange),
     txFrequencyRanges: capabilities.txFrequencyRanges.map(mapFrequencyRange),
+    filters: capabilities.filters
+      .map(mapModeFilters)
+      .filter((filters): filters is ModeFilters => filters !== null),
   }
 }
 
@@ -217,6 +233,7 @@ export const useAgentControlStore = defineStore('agentControl', {
       this.dataChannel = dataChannel;
       this.vfoState = {frequency: 0,
         mode: VfoMode.AM,
+        filterWidth: null,
       };
       this.transceiverCapabilities = null;
 
@@ -278,6 +295,9 @@ export const useAgentControlStore = defineStore('agentControl', {
 
           this.vfoState.mode = mode;
         }
+        else if (transceiverMessage.case === "filterMessage") {
+          this.vfoState.filterWidth = transceiverMessage.value.widthHz;
+        }
         else if (transceiverMessage.case === "trxCapabilitiesMessage") {
           this.transceiverCapabilities = mapTransceiverCapabilities(transceiverMessage.value);
           console.log("Capabilities: {}", this.transceiverCapabilities);
@@ -334,6 +354,29 @@ export const useAgentControlStore = defineStore('agentControl', {
 
       if (this.vfoState !== null) {
         this.vfoState.mode = mode;
+      }
+    },
+    setFilterWidth(width: number) {
+      if (!isDataChannelReady(this.dataChannel, "set filter width")) {
+        return;
+      }
+
+      const filterMessage = create(AgentControlMessageSchema, {
+        message: {
+          case: "transceiver",
+          value: {
+            transceiverMessage: {
+              case: "filterMessage",
+              value: create(TrxFilterMessageSchema, {vfoId: 0, widthHz: width}),
+            },
+          },
+        },
+      });
+
+      this.dataChannel.send(toBinary(AgentControlMessageSchema, filterMessage));
+
+      if (this.vfoState !== null) {
+        this.vfoState.filterWidth = width;
       }
     },
     bandUp() {

@@ -17,7 +17,7 @@
 
 <script setup lang="ts">
 import {storeToRefs} from 'pinia'
-import {useAgentControlStore} from '@/stores/agentControl'
+import {useAgentControlStore, type VfoMode} from '@/stores/agentControl'
 import tokens from '@ham-qsp/qsp-style/tokens.json'
 import {Direction, Edge, FlexDirection, loadYoga, Wrap, type Config, type Node, type Yoga} from 'yoga-layout/load'
 import {absoluteRect, hitTest, type HitBox, type Rect} from '@/rig/displayHitTest'
@@ -36,6 +36,9 @@ import {
   horizontalSpanForMode,
 } from '@/rig/frequencyDrag'
 import FrequencySlider from '@/components/rig/FrequencySlider.vue'
+import FilterIcon from '@/components/rig/FilterIcon.vue'
+import {filterWidths, formatFilterWidth, normalFilterWidth} from '@/rig/filterWidth'
+import {drawFilterBadge, filterShapeRatio} from '@/rig/filterBadge'
 
 const props = withDefaults(defineProps<{
   backgroundColor?: string
@@ -70,6 +73,11 @@ const frequency = computed(() => {
   return value.toLocaleString('de-DE')
 })
 const mode = computed(() => vfoState.value?.mode ?? '')
+/** The widths of the receive filter in the current mode; empty when the mode has no choice, and then no badge. */
+const widths = computed(() => filterWidths(transceiverCapabilities.value?.filters ?? [], mode.value))
+const normalWidth = computed(() => normalFilterWidth(transceiverCapabilities.value?.filters ?? [], mode.value))
+const filterWidth = computed(() => vfoState.value?.filterWidth ?? null)
+const filterText = computed(() => filterWidth.value === null ? 'FIL' : formatFilterWidth(filterWidth.value))
 const displayFont = tokens.font.mono
 const layoutParameter: LayoutParameter = {
   rootMargin: 20,
@@ -79,20 +87,25 @@ const layoutParameter: LayoutParameter = {
   frequencyHeight: 50,
   frequencyFlexGrow: 1,
   frequencyAspectRatio: 2,
-  modeContainerWidth: 100,
+  modeContainerWidth: 130,
   modeContainerMinHeight: 50,
   modeContainerPadding: 10,
-  modeWidth: 80,
+  modeWidth: 110,
   modeHeight: 26,
+  badgeGap: 8,
 }
 
 let resizeObserver: ResizeObserver | null = null
 let yoga: Yoga | null = null
 
 /** The clickable parts of the display. */
-type DisplayPart = 'mode' | 'frequency'
+type DisplayPart = 'mode' | 'frequency' | 'filter'
 /** The clickable parts, as last drawn. */
 let hitBoxes: HitBox<DisplayPart>[] = []
+/** The rectangle of the badge of the filter, as last drawn; null when it is not shown. */
+/** The badges that open a menu, and their rectangles as last drawn: a badge not shown has none. */
+type BadgePart = 'mode' | 'filter'
+let badges: Partial<Record<BadgePart, Rect>> = {}
 
 interface LayoutParameter {
   rootMargin: number
@@ -107,6 +120,7 @@ interface LayoutParameter {
   modeContainerPadding: number
   modeWidth: number
   modeHeight: number
+  badgeGap: number
 }
 
 interface DisplayLayout {
@@ -115,6 +129,7 @@ interface DisplayLayout {
   frequencyNode: Node
   modeContainerNode: Node
   modeNode: Node
+  filterNode: Node
 }
 
 function drawDisplay() {
@@ -143,6 +158,7 @@ function drawDisplay() {
   context.fillRect(0, 0, cssWidth, cssHeight)
 
   hitBoxes = []
+  badges = {}
   if (!yoga) return
 
   const displayLayout = buildDisplayLayout(yoga, cssWidth, cssHeight, layoutParameter)
@@ -163,6 +179,13 @@ function drawDisplay() {
       const modeRect = absoluteRect(displayLayout.modeNode)
       drawMode(context, modeRect)
       hitBoxes = [{id: 'frequency', ...frequencyRect}, {id: 'mode', ...modeRect}]
+      badges.mode = modeRect
+      if (widths.value.length > 0) {
+        const filterRect = absoluteRect(displayLayout.filterNode)
+        drawFilter(context, filterRect)
+        badges.filter = filterRect
+        hitBoxes.push({id: 'filter', ...filterRect})
+      }
     }
   } finally {
     displayLayout.rootNode.freeRecursive()
@@ -206,9 +229,16 @@ function buildDisplayLayout(
   modeNode.setHeight(parameter.modeHeight)
   modeContainerNode.insertChild(modeNode, 0)
 
+  // Under the mode: the width of the receive filter
+  const filterNode = yogaEngine.Node.create(config)
+  filterNode.setWidth(parameter.modeWidth)
+  filterNode.setHeight(parameter.modeHeight)
+  filterNode.setMargin(Edge.Top, parameter.badgeGap)
+  modeContainerNode.insertChild(filterNode, 1)
+
   rootNode.calculateLayout(canvasWidth, canvasHeight, Direction.LTR)
 
-  return {config, rootNode, frequencyNode, modeContainerNode, modeNode}
+  return {config, rootNode, frequencyNode, modeContainerNode, modeNode, filterNode}
 }
 
 function estimateFontHeightForWidth(
@@ -254,14 +284,21 @@ function drawMode(context: CanvasRenderingContext2D, modeLayout: Rect) {
   context.fillText(mode.value, modeLeft + modeLayout.width / 2, modeTop + modeLayout.height / 2)
 }
 
+function drawFilter(context: CanvasRenderingContext2D, layout: Rect) {
+  drawFilterBadge(context, layout, {
+    text: filterText.value,
+    ratio: filterShapeRatio(filterWidth.value, widths.value),
+    color: props.highlightColor,
+    fontFamily: displayFont,
+  })
+}
+
 /** The part of the display under the pointer; offsetX and offsetY are CSS pixels, as the layout. */
 function partAt(event: PointerEvent | MouseEvent): DisplayPart | null {
   return hitTest(hitBoxes, event.offsetX, event.offsetY)
 }
 
 const hovered = ref<DisplayPart | null>(null)
-/** The part where the pointer went down, for the click on the mode. */
-let pressedPart: DisplayPart | null = null
 
 /** At most one frequency per interval goes to the agent during a drag, so as not to flood the data channel. */
 const SEND_INTERVAL = 50
@@ -302,7 +339,6 @@ const sliderSpan = computed(() => horizontalSpanForMode(mode.value).span)
 
 function onPointerDown(event: PointerEvent) {
   const part = partAt(event)
-  pressedPart = part
   if (part !== 'frequency' || drag !== null || vfoState.value === null) return
   if (event.pointerType === 'mouse' && event.button !== 0) return
 
@@ -340,17 +376,11 @@ function onPointerMove(event: PointerEvent) {
 }
 
 function onPointerUp(event: PointerEvent) {
-  if (drag !== null) {
-    if (event.pointerId === drag.pointerId) endDrag()
-    return
-  }
-  if (pressedPart === 'mode' && partAt(event) === 'mode') agentControlStore.selectNextMode()
-  pressedPart = null
+  if (drag !== null && event.pointerId === drag.pointerId) endDrag()
 }
 
 function onPointerCancel(event: PointerEvent) {
   if (drag !== null && event.pointerId === drag.pointerId) endDrag()
-  pressedPart = null
 }
 
 /**
@@ -388,15 +418,53 @@ function endDrag() {
   drag = null
   dragFrequency.value = null
   slider.value = null
-  pressedPart = null
 }
 
-/** The cursor of the canvas: a drag on the frequency, a click on the mode. */
+/** The badge whose menu is open, if any. */
+const openMenu = ref<BadgePart | null>(null)
+/** Where the menu opens, in the viewport: under its badge. */
+const menuTarget = ref<[number, number]>([0, 0])
+/** The modes to choose from, taken when the menu opens: the ones the transceiver offers at the frequency. */
+const modeChoices = ref<string[]>([])
+
+/**
+ * Opens the menu of a badge on the click, which comes after the release: opened at the release, the menu would take
+ * that click for a click outside it, and close.
+ */
+function onClick(event: MouseEvent) {
+  const part = partAt(event)
+  if (part === 'mode' || part === 'filter') openBadgeMenu(part)
+}
+
+function openBadgeMenu(part: BadgePart) {
+  const badge = badges[part]
+  if (!canvas.value || !badge) return
+  if (part === 'mode') modeChoices.value = agentControlStore.selectableModesForCurrentFrequency()
+  const bounds = canvas.value.getBoundingClientRect()
+  menuTarget.value = [bounds.left + badge.left + badge.width / 2, bounds.top + badge.top + badge.height]
+  openMenu.value = part
+}
+
+function onMenuToggle(open: boolean) {
+  if (!open) openMenu.value = null
+}
+
+function selectMode(choice: string) {
+  agentControlStore.setMode(choice as VfoMode)
+  openMenu.value = null
+}
+
+function selectFilterWidth(width: number) {
+  agentControlStore.setFilterWidth(width)
+  openMenu.value = null
+}
+
+/** The cursor of the canvas: a drag on the frequency, a click on the mode or the filter. */
 const cursor = computed(() => {
   if (slider.value?.axis === 'vertical') return 'ns-resize'
   if (slider.value?.axis === 'horizontal') return 'ew-resize'
   if (slider.value !== null || hovered.value === 'frequency') return 'move'
-  if (hovered.value === 'mode') return 'pointer'
+  if (hovered.value === 'mode' || hovered.value === 'filter') return 'pointer'
   return 'default'
 })
 
@@ -421,6 +489,7 @@ onBeforeUnmount(() => {
 watch(props, () => drawDisplay())
 watch(frequency, () => drawDisplay())
 watch(mode, () => drawDisplay())
+watch([filterText, widths], () => drawDisplay())
 </script>
 
 <template>
@@ -434,6 +503,7 @@ watch(mode, () => drawDisplay())
     @pointercancel="onPointerCancel"
     @lostpointercapture="onPointerCancel"
     @pointerleave="hovered = null"
+    @click="onClick"
     @contextmenu.prevent
   />
   <FrequencySlider
@@ -445,6 +515,53 @@ watch(mode, () => drawDisplay())
     :text-color="highlightTextColor"
     :track-color="secondaryTextColor"
   />
+  <v-menu
+    :model-value="openMenu !== null"
+    :target="menuTarget"
+    location="bottom center"
+    @update:model-value="onMenuToggle"
+  >
+    <v-list
+      v-if="openMenu === 'mode'"
+      density="compact"
+      class="badge-menu"
+      :selected="[mode]"
+    >
+      <v-list-subheader>Mode</v-list-subheader>
+      <v-list-item
+        v-for="choice in modeChoices"
+        :key="choice"
+        :value="choice"
+        :title="choice"
+        color="primary"
+        @click="selectMode(choice)"
+      />
+    </v-list>
+    <v-list
+      v-else
+      density="compact"
+      class="badge-menu"
+      :selected="filterWidth === null ? [] : [filterWidth]"
+    >
+      <v-list-subheader>Filter width</v-list-subheader>
+      <v-list-item
+        v-for="width in widths"
+        :key="width"
+        :value="width"
+        :title="formatFilterWidth(width)"
+        :subtitle="width === normalWidth ? 'Normal' : undefined"
+        color="primary"
+        @click="selectFilterWidth(width)"
+      >
+        <template #prepend>
+          <FilterIcon
+            :ratio="filterShapeRatio(width, widths)"
+            class="me-3"
+          />
+        </template>
+      </v-list-item>
+    </v-list>
+  </v-menu>
   <v-container class="">
     <v-responsive
       class="align-centerfill-height mx-auto"
@@ -474,4 +591,9 @@ canvas
   user-select: none
   -webkit-user-select: none
   -webkit-touch-callout: none
+
+// A rig can offer many modes: the list scrolls rather than leaving the screen
+.badge-menu
+  max-height: min(400px, 60vh)
+  overflow-y: auto
 </style>
