@@ -21,6 +21,15 @@ import {useAgentControlStore} from '@/stores/agentControl'
 import tokens from '@ham-qsp/qsp-style/tokens.json'
 import {Direction, Edge, FlexDirection, loadYoga, Wrap, type Config, type Node, type Yoga} from 'yoga-layout/load'
 import {absoluteRect, hitTest, type HitBox, type Rect} from '@/rig/displayHitTest'
+import {
+  advanceFrequency,
+  createSendThrottle,
+  type DragProgress,
+  dragSpeed,
+  formatStep,
+  frequencyLimits,
+  MAX_DRAG_DISTANCE,
+} from '@/rig/frequencyDrag'
 
 const props = withDefaults(defineProps<{
   backgroundColor?: string
@@ -42,11 +51,14 @@ const props = withDefaults(defineProps<{
 
 const canvas = ref<HTMLCanvasElement | null>(null)
 const agentControlStore = useAgentControlStore()
-const {vfoState} = storeToRefs(agentControlStore)
+const {vfoState, transceiverCapabilities} = storeToRefs(agentControlStore)
+/** The frequency of a drag under way: shown in place of the one of the agent, which comes back late. */
+const dragFrequency = ref<number | null>(null)
 const frequency = computed(() => {
-  if (vfoState.value === null || vfoState.value.frequency === 0) return ''
+  const value = dragFrequency.value ?? vfoState.value?.frequency ?? 0
+  if (vfoState.value === null || value === 0) return ''
 
-  return vfoState.value.frequency.toLocaleString('de-DE')
+  return value.toLocaleString('de-DE')
 })
 const mode = computed(() => vfoState.value?.mode ?? '')
 const displayFont = tokens.font.mono
@@ -69,7 +81,7 @@ let resizeObserver: ResizeObserver | null = null
 let yoga: Yoga | null = null
 
 /** The clickable parts of the display. */
-type DisplayPart = 'mode'
+type DisplayPart = 'mode' | 'frequency'
 /** The clickable parts, as last drawn. */
 let hitBoxes: HitBox<DisplayPart>[] = []
 
@@ -137,10 +149,11 @@ function drawDisplay() {
     context.restore()
 
     if (vfoState.value != null) {
-      drawDisplayFrequency(context, absoluteRect(displayLayout.frequencyNode))
+      const frequencyRect = absoluteRect(displayLayout.frequencyNode)
+      drawDisplayFrequency(context, frequencyRect)
       const modeRect = absoluteRect(displayLayout.modeNode)
       drawMode(context, modeRect)
-      hitBoxes = [{id: 'mode', ...modeRect}]
+      hitBoxes = [{id: 'frequency', ...frequencyRect}, {id: 'mode', ...modeRect}]
     }
   } finally {
     displayLayout.rootNode.freeRecursive()
@@ -238,15 +251,129 @@ function partAt(event: PointerEvent | MouseEvent): DisplayPart | null {
 }
 
 const hovered = ref<DisplayPart | null>(null)
+/** The part where the pointer went down, for the click on the mode. */
+let pressedPart: DisplayPart | null = null
+
+/** At most one frequency per interval goes to the agent during a drag, so as not to flood the data channel. */
+const SEND_INTERVAL = 50
+
+/** A drag on the frequency: the point of the press, in the viewport, and where the pointer is now. */
+interface FrequencyDrag {
+  pointerId: number
+  originX: number
+  originY: number
+  pointerY: number
+  progress: DragProgress
+  lastTime: number
+  frame: number
+  throttle: ReturnType<typeof createSendThrottle<number>>
+}
+
+let drag: FrequencyDrag | null = null
+/** What the slider shows; null when no drag is under way. */
+const slider = ref<{x: number, y: number, offset: number} | null>(null)
+const sliderSpeed = computed(() => slider.value ? dragSpeed(slider.value.offset, mode.value) : null)
+
+function onPointerDown(event: PointerEvent) {
+  const part = partAt(event)
+  pressedPart = part
+  if (part !== 'frequency' || drag !== null || vfoState.value === null) return
+  if (event.pointerType === 'mouse' && event.button !== 0) return
+
+  event.preventDefault()
+  canvas.value?.setPointerCapture(event.pointerId)
+  drag = {
+    pointerId: event.pointerId,
+    originX: event.clientX,
+    originY: event.clientY,
+    pointerY: event.clientY,
+    progress: {frequency: vfoState.value.frequency, carry: 0},
+    lastTime: performance.now(),
+    frame: requestAnimationFrame(dragFrame),
+    throttle: createSendThrottle<number>(SEND_INTERVAL),
+  }
+  dragFrequency.value = drag.progress.frequency
+  slider.value = {x: event.clientX, y: event.clientY, offset: 0}
+}
 
 function onPointerMove(event: PointerEvent) {
+  if (drag !== null) {
+    if (event.pointerId !== drag.pointerId) return
+    drag.pointerY = event.clientY
+    slider.value = {x: drag.originX, y: drag.originY, offset: drag.originY - event.clientY}
+    return
+  }
   hovered.value = partAt(event)
 }
 
-function onClick(event: MouseEvent) {
-  const part = partAt(event)
-  if (part === 'mode') agentControlStore.selectNextMode()
+function onPointerUp(event: PointerEvent) {
+  if (drag !== null) {
+    if (event.pointerId === drag.pointerId) endDrag()
+    return
+  }
+  if (pressedPart === 'mode' && partAt(event) === 'mode') agentControlStore.selectNextMode()
+  pressedPart = null
 }
+
+function onPointerCancel(event: PointerEvent) {
+  if (drag !== null && event.pointerId === drag.pointerId) endDrag()
+  pressedPart = null
+}
+
+/** Moves the frequency for the time elapsed since the last frame, whatever the refresh rate of the screen. */
+function dragFrame(now: number) {
+  if (drag === null) return
+  const elapsed = Math.min(0.1, Math.max(0, (now - drag.lastTime) / 1000))
+  drag.lastTime = now
+
+  const speed = dragSpeed(drag.originY - drag.pointerY, mode.value)
+  const ranges = transceiverCapabilities.value?.rxFrequencyRanges ?? []
+  const limits = frequencyLimits(drag.progress.frequency, ranges)
+  const progress = advanceFrequency(drag.progress, speed, elapsed, limits)
+  if (progress.frequency !== drag.progress.frequency) {
+    dragFrequency.value = progress.frequency
+    const toSend = drag.throttle.offer(progress.frequency, now)
+    if (toSend !== null) agentControlStore.setFrequency(toSend)
+  }
+  drag.progress = progress
+  drag.frame = requestAnimationFrame(dragFrame)
+}
+
+/** Stops the drag: the last frequency goes to the agent, and the display follows the agent again. */
+function endDrag() {
+  if (drag === null) return
+  cancelAnimationFrame(drag.frame)
+  const last = drag.throttle.flush()
+  if (last !== null) agentControlStore.setFrequency(last)
+  // Shown until the agent tells its own frequency, so that the display does not jump back
+  if (vfoState.value !== null) vfoState.value.frequency = drag.progress.frequency
+  if (canvas.value?.hasPointerCapture(drag.pointerId)) canvas.value.releasePointerCapture(drag.pointerId)
+  drag = null
+  dragFrequency.value = null
+  slider.value = null
+  pressedPart = null
+}
+
+/** The cursor of the canvas: a vertical drag on the frequency, a click on the mode. */
+const cursor = computed(() => {
+  if (slider.value !== null || hovered.value === 'frequency') return 'ns-resize'
+  if (hovered.value === 'mode') return 'pointer'
+  return 'default'
+})
+
+/** The slider in pixels: the track spans the maximal distance on each side of the point of the press. */
+const sliderStyle = computed(() => slider.value && {
+  left: `${slider.value.x}px`,
+  top: `${slider.value.y}px`,
+  // Out of the application, the slider takes its colors from the display rather than from the theme
+  '--slider-color': props.highlightColor,
+  '--slider-text-color': props.highlightTextColor,
+  '--slider-track-color': props.secondaryTextColor,
+})
+const thumbOffset = computed(() => {
+  if (!slider.value) return 0
+  return Math.max(-MAX_DRAG_DISTANCE, Math.min(MAX_DRAG_DISTANCE, slider.value.offset))
+})
 
 onMounted(async () => {
   yoga = await loadYoga()
@@ -263,6 +390,7 @@ onMounted(async () => {
 
 onBeforeUnmount(() => {
   resizeObserver?.disconnect()
+  endDrag()
 })
 
 watch(props, () => drawDisplay())
@@ -274,11 +402,43 @@ watch(mode, () => drawDisplay())
   <canvas
     ref="canvas"
     class="transceiver-control"
-    :class="{clickable: hovered !== null}"
+    :style="{cursor}"
+    @pointerdown="onPointerDown"
     @pointermove="onPointerMove"
+    @pointerup="onPointerUp"
+    @pointercancel="onPointerCancel"
+    @lostpointercapture="onPointerCancel"
     @pointerleave="hovered = null"
-    @click="onClick"
+    @contextmenu.prevent
   />
+  <!-- In the body, so that the slider is not cut by the canvas: it is taller than the display -->
+  <Teleport to="body">
+    <div
+      v-if="slider && sliderSpeed"
+      class="frequency-slider"
+      :style="sliderStyle"
+      aria-hidden="true"
+    >
+      <div class="track" />
+      <div
+        class="fill"
+        :class="{down: thumbOffset < 0}"
+        :style="{height: `${Math.abs(thumbOffset)}px`, opacity: 0.35 + 0.65 * sliderSpeed.intensity}"
+      />
+      <div class="center" />
+      <div
+        class="thumb"
+        :style="{transform: `translate(-50%, calc(-50% - ${thumbOffset}px))`}"
+      />
+      <div
+        v-if="sliderSpeed.step > 0"
+        class="step-label"
+        :style="{transform: `translateY(calc(-50% - ${thumbOffset}px))`}"
+      >
+        {{ sliderSpeed.direction > 0 ? '▲' : '▼' }} {{ formatStep(sliderSpeed.step) }}
+      </div>
+    </div>
+  </Teleport>
   <v-container class="">
     <v-responsive
       class="align-centerfill-height mx-auto"
@@ -299,11 +459,72 @@ watch(mode, () => drawDisplay())
   height: 300px
   overflow: hidden
 
-canvas.clickable
-  cursor: pointer
-
 canvas
   display: block
   width: 100%
   height: 100%
+  // The drag on the frequency must not scroll or zoom the page, nor select or open a menu on a long press
+  touch-action: none
+  user-select: none
+  -webkit-user-select: none
+  -webkit-touch-callout: none
+
+// Centered on the point of the press; the track spans the maximal distance up and down
+$track-length: 420px
+
+.frequency-slider
+  position: fixed
+  width: 0
+  height: 0
+  z-index: 3000
+  pointer-events: none
+
+  .track, .fill, .center, .thumb, .step-label
+    position: absolute
+
+  .track
+    left: -4px
+    top: calc(#{$track-length} / -2)
+    width: 8px
+    height: $track-length
+    border-radius: 4px
+    background: var(--slider-track-color)
+    opacity: 0.4
+
+  .fill
+    left: -4px
+    bottom: 0
+    width: 8px
+    border-radius: 4px
+    background: var(--slider-color)
+
+    &.down
+      bottom: auto
+      top: 0
+
+  .center
+    left: -12px
+    top: -1px
+    width: 24px
+    height: 2px
+    background: var(--slider-track-color)
+
+  .thumb
+    left: 0
+    top: 0
+    width: 44px
+    height: 44px
+    border-radius: 50%
+    border: 3px solid var(--slider-color)
+    background: color-mix(in srgb, var(--slider-color) 20%, transparent)
+
+  .step-label
+    left: 34px
+    top: 0
+    white-space: nowrap
+    padding: 2px 8px
+    border-radius: 4px
+    font-weight: bold
+    color: var(--slider-text-color)
+    background: var(--slider-color)
 </style>
