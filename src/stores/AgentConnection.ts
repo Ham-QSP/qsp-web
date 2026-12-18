@@ -72,7 +72,11 @@ export const useAgentConnectionStore = defineStore('agentConnection', {
         console.debug("Data channel open");
         this.agentControlStore.registerDataChannel(dataChannel);
       };
-      dataChannel.onmessage = (event) => { this.agentControlStore.messageReceived(event.data)}
+      // A message that cannot be read is logged, not left as an unhandled rejection
+      dataChannel.onmessage = (event) => {
+        this.agentControlStore.messageReceived(event.data)
+          .catch((error) => console.error("Failed to handle an agent control message", error));
+      }
       dataChannel.onclose = () => {
         this.agentControlStore.unregisterDataChannel();
       }
