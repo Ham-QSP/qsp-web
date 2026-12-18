@@ -19,7 +19,7 @@
 import {storeToRefs} from 'pinia'
 import {useAgentControlStore, type VfoMode} from '@/stores/agentControl'
 import tokens from '@ham-qsp/qsp-style/tokens.json'
-import {Direction, Edge, FlexDirection, loadYoga, Wrap, type Config, type Node, type Yoga} from 'yoga-layout/load'
+import {Align, Direction, Display, Edge, FlexDirection, Gutter, loadYoga, Wrap, type Config, type Node, type Yoga} from 'yoga-layout/load'
 import {absoluteRect, hitTest, type HitBox, type Rect} from '@/rig/displayHitTest'
 import {
   barReach,
@@ -132,6 +132,23 @@ const layoutParameter: LayoutParameter = {
   receiverBadgeHeight: 22,
 }
 
+/**
+ * Under this width (CSS pixels, as a phone held upright), the badges go in a row above the frequency, which then
+ * takes the whole width.
+ */
+const COMPACT_MAX_WIDTH = 600
+const compactLayoutParameter: CompactLayoutParameter = {
+  rootMargin: 8,
+  rootPadding: 12,
+  modeWidth: 72,
+  filterWidth: 110,
+  badgeHeight: 26,
+  badgeGap: 8,
+  receiverBadgeWidth: 34,
+  receiverBadgeGap: 4,
+  frequencyMinHeight: 40,
+}
+
 let resizeObserver: ResizeObserver | null = null
 let yoga: Yoga | null = null
 
@@ -161,6 +178,18 @@ interface LayoutParameter {
   receiverBadgeHeight: number
 }
 
+interface CompactLayoutParameter {
+  rootMargin: number
+  rootPadding: number
+  modeWidth: number
+  filterWidth: number
+  badgeHeight: number
+  badgeGap: number
+  receiverBadgeWidth: number
+  receiverBadgeGap: number
+  frequencyMinHeight: number
+}
+
 interface DisplayLayout {
   config: Config
   rootNode: Node
@@ -170,6 +199,8 @@ interface DisplayLayout {
   filterNode: Node
   /** The badges of the receiver, in the order of receiverControls. */
   receiverNodes: Node[]
+  /** The badges are in a row above the frequency. */
+  compact: boolean
 }
 
 function drawDisplay() {
@@ -201,7 +232,9 @@ function drawDisplay() {
   badges = {}
   if (!yoga) return
 
-  const displayLayout = buildDisplayLayout(yoga, cssWidth, cssHeight, layoutParameter)
+  const displayLayout = cssWidth < COMPACT_MAX_WIDTH
+    ? buildCompactLayout(yoga, cssWidth, cssHeight, compactLayoutParameter)
+    : buildDisplayLayout(yoga, cssWidth, cssHeight, layoutParameter)
 
   try {
     const rootRect = absoluteRect(displayLayout.rootNode)
@@ -215,7 +248,7 @@ function drawDisplay() {
 
     if (vfoState.value != null) {
       const frequencyRect = absoluteRect(displayLayout.frequencyNode)
-      drawDisplayFrequency(context, frequencyRect)
+      drawDisplayFrequency(context, frequencyRect, displayLayout.compact)
       const modeRect = absoluteRect(displayLayout.modeNode)
       drawMode(context, modeRect)
       hitBoxes = [{id: 'frequency', ...frequencyRect}, {id: 'mode', ...modeRect}]
@@ -306,7 +339,72 @@ function buildDisplayLayout(
 
   rootNode.calculateLayout(canvasWidth, canvasHeight, Direction.LTR)
 
-  return {config, rootNode, frequencyNode, modeContainerNode, modeNode, filterNode, receiverNodes}
+  return {config, rootNode, frequencyNode, modeContainerNode, modeNode, filterNode, receiverNodes, compact: false}
+}
+
+/**
+ * The layout of a narrow display: the badges in a row at the top, wrapping when they do not fit, and the frequency
+ * under them across the whole width.
+ */
+function buildCompactLayout(
+  yogaEngine: Yoga,
+  canvasWidth: number,
+  canvasHeight: number,
+  parameter: CompactLayoutParameter,
+): DisplayLayout {
+  const config = yogaEngine.Config.create()
+  config.setUseWebDefaults(false)
+
+  const rootNode = yogaEngine.Node.create(config)
+  rootNode.setWidth(canvasWidth - parameter.rootMargin * 2)
+  rootNode.setHeight(canvasHeight - parameter.rootMargin * 2)
+  rootNode.setMargin(Edge.All, parameter.rootMargin)
+  rootNode.setPadding(Edge.All, parameter.rootPadding)
+  rootNode.setFlexDirection(FlexDirection.Column)
+
+  const badgeRowNode = yogaEngine.Node.create(config)
+  badgeRowNode.setFlexDirection(FlexDirection.Row)
+  badgeRowNode.setFlexWrap(Wrap.Wrap)
+  badgeRowNode.setAlignItems(Align.Center)
+  badgeRowNode.setGap(Gutter.All, parameter.badgeGap)
+  rootNode.insertChild(badgeRowNode, 0)
+
+  const modeNode = yogaEngine.Node.create(config)
+  modeNode.setWidth(parameter.modeWidth)
+  modeNode.setHeight(parameter.badgeHeight)
+  badgeRowNode.insertChild(modeNode, 0)
+
+  // A badge not shown takes no room in the row
+  const filterNode = yogaEngine.Node.create(config)
+  filterNode.setWidth(parameter.filterWidth)
+  filterNode.setHeight(parameter.badgeHeight)
+  if (widths.value.length === 0) filterNode.setDisplay(Display.None)
+  badgeRowNode.insertChild(filterNode, 1)
+
+  // NR, NB and PRE stay together, closer to one another than to the other badges
+  const receiverGroupNode = yogaEngine.Node.create(config)
+  receiverGroupNode.setFlexDirection(FlexDirection.Row)
+  receiverGroupNode.setGap(Gutter.Column, parameter.receiverBadgeGap)
+  if (receiverControls.value.length === 0) receiverGroupNode.setDisplay(Display.None)
+  badgeRowNode.insertChild(receiverGroupNode, 2)
+  const receiverNodes = receiverControls.value.map((_, index) => {
+    const node = yogaEngine.Node.create(config)
+    node.setWidth(parameter.receiverBadgeWidth)
+    node.setHeight(parameter.badgeHeight)
+    receiverGroupNode.insertChild(node, index)
+    return node
+  })
+
+  // The frequency takes the rest of the height
+  const frequencyNode = yogaEngine.Node.create(config)
+  frequencyNode.setMinHeight(parameter.frequencyMinHeight)
+  frequencyNode.setMargin(Edge.Top, parameter.badgeGap)
+  frequencyNode.setFlexGrow(1)
+  rootNode.insertChild(frequencyNode, 1)
+
+  rootNode.calculateLayout(canvasWidth, canvasHeight, Direction.LTR)
+
+  return {config, rootNode, frequencyNode, modeContainerNode: badgeRowNode, modeNode, filterNode, receiverNodes, compact: true}
 }
 
 function estimateFontHeightForWidth(
@@ -328,14 +426,16 @@ function estimateFontHeightForWidth(
   return Math.max(1, Math.floor(baseFontHeight * width / measuredWidth))
 }
 
-function drawDisplayFrequency(context: CanvasRenderingContext2D, layout: Rect) {
-  const fontHeight = estimateFontHeightForWidth(context, layout.width, frequency.value, displayFont)
+/** The frequency across the width of its box; centered in the height on a narrow display, where the box is tall. */
+function drawDisplayFrequency(context: CanvasRenderingContext2D, layout: Rect, centered: boolean) {
+  const fitted = estimateFontHeightForWidth(context, layout.width, frequency.value, displayFont)
+  const fontHeight = centered ? Math.min(fitted, Math.floor(layout.height)) : fitted
 
   context.font = `${fontHeight}px ${displayFont}`
   context.textAlign = 'left'
-  context.textBaseline = 'top'
+  context.textBaseline = centered ? 'middle' : 'top'
   context.fillStyle = props.primaryTextColor
-  context.fillText(frequency.value, layout.left, layout.top)
+  context.fillText(frequency.value, layout.left, centered ? layout.top + layout.height / 2 : layout.top)
 }
 function drawMode(context: CanvasRenderingContext2D, modeLayout: Rect) {
   const modeLeft = modeLayout.left
@@ -813,6 +913,11 @@ watch([receiverControls, shownReceiverState, pressedBadge], () => drawDisplay(),
   width: 100%
   height: 300px
   overflow: hidden
+
+// A narrow display has its badges above the frequency: it needs less height
+@media (max-width: 599px)
+  .transceiver-control
+    height: 220px
 
 canvas
   display: block
