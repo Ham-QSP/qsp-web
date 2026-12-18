@@ -38,6 +38,11 @@
         :size="item.icon === '$vuetify' ? 24 : 16"
       />
     </a>
+    <!-- Left out on a phone held upright, where it would run into the copyright -->
+    <span
+      class="text-caption text-disabled ml-2 d-none d-sm-inline"
+      :title="`QSP web ${version}`"
+    >v{{ version }}</span>
 
     <div
       class="text-caption text-disabled"
@@ -58,6 +63,8 @@
 </template>
 
 <script setup lang="ts">
+  const version = __APP_VERSION__
+
   const items = [
     {
       title: 'Vuetify GitHub',
