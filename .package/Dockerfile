@@ -4,7 +4,8 @@
 # the GitHub npm registry) and produces the static production bundle.
 # The NODE_AUTH_TOKEN is passed as a BuildKit secret, so it never lands in an
 # image layer or in the build cache metadata.
-FROM node:22.17-bookworm-slim AS builder
+# Node 22.22.2 at least: npm-run-all2 9 refuses an older one (its engines)
+FROM node:22.24-bookworm-slim AS builder
 WORKDIR /build
 
 COPY package.json yarn.lock .npmrc ./
