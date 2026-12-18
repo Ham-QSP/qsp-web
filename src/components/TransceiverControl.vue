@@ -209,8 +209,8 @@ interface DisplayLayout {
   filterNode: Node
   /** The badges of the receiver, in the order of receiverControls. */
   receiverNodes: Node[]
-  /** The badges are in a row above the frequency. */
-  compact: boolean
+  /** The margin and the padding of the root, under the content. */
+  inset: number
 }
 
 function drawDisplay() {
@@ -258,9 +258,11 @@ function drawDisplay() {
 
     if (vfoState.value != null) {
       const frequencyRect = absoluteRect(displayLayout.frequencyNode)
-      const textBottom = drawDisplayFrequency(context, frequencyRect, displayLayout.compact)
+      const textBottom = drawDisplayFrequency(context, frequencyRect)
       const modeRect = absoluteRect(displayLayout.modeNode)
       drawMode(context, modeRect)
+      // The lowest thing drawn: the display is as high as its content
+      let contentBottom = Math.max(textBottom, modeRect.top + modeRect.height)
       hitBoxes = [{id: 'frequency', ...frequencyRect}, {id: 'mode', ...modeRect}]
       badges.mode = modeRect
       if (frequency.value !== '') {
@@ -279,12 +281,14 @@ function drawDisplay() {
         })
         badges.band = bandRect
         hitBoxes.push({id: 'band', ...bandRect})
+        contentBottom = Math.max(contentBottom, bandRect.top + bandRect.height)
       }
       if (widths.value.length > 0) {
         const filterRect = absoluteRect(displayLayout.filterNode)
         drawFilter(context, filterRect)
         badges.filter = filterRect
         hitBoxes.push({id: 'filter', ...filterRect})
+        contentBottom = Math.max(contentBottom, filterRect.top + filterRect.height)
       }
       receiverControls.value.forEach((control, index) => {
         const rect = absoluteRect(displayLayout.receiverNodes[index])
@@ -299,7 +303,9 @@ function drawDisplay() {
         })
         badges[control] = rect
         hitBoxes.push({id: control, ...rect})
+        contentBottom = Math.max(contentBottom, rect.top + rect.height)
       })
+      fitHeight(contentBottom + displayLayout.inset)
     }
   } finally {
     displayLayout.rootNode.freeRecursive()
@@ -366,7 +372,10 @@ function buildDisplayLayout(
 
   rootNode.calculateLayout(canvasWidth, canvasHeight, Direction.LTR)
 
-  return {config, rootNode, frequencyNode, modeContainerNode, modeNode, filterNode, receiverNodes, compact: false}
+  return {
+    config, rootNode, frequencyNode, modeContainerNode, modeNode, filterNode, receiverNodes,
+    inset: parameter.rootMargin + parameter.rootPadding,
+  }
 }
 
 /**
@@ -431,7 +440,10 @@ function buildCompactLayout(
 
   rootNode.calculateLayout(canvasWidth, canvasHeight, Direction.LTR)
 
-  return {config, rootNode, frequencyNode, modeContainerNode: badgeRowNode, modeNode, filterNode, receiverNodes, compact: true}
+  return {
+    config, rootNode, frequencyNode, modeContainerNode: badgeRowNode, modeNode, filterNode, receiverNodes,
+    inset: parameter.rootMargin + parameter.rootPadding,
+  }
 }
 
 function estimateFontHeightForWidth(
@@ -453,24 +465,32 @@ function estimateFontHeightForWidth(
   return Math.max(1, Math.floor(baseFontHeight * width / measuredWidth))
 }
 
-/**
- * The frequency across the width of its box, with room under it for the badge of the band; centered in the height
- * with that badge on a narrow display, where the box is tall. Returns the bottom of the digits.
- */
-function drawDisplayFrequency(context: CanvasRenderingContext2D, layout: Rect, centered: boolean): number {
-  const below = BAND_BADGE_GAP + BAND_BADGE_HEIGHT
-  const fitted = estimateFontHeightForWidth(context, layout.width, frequency.value, displayFont)
-  // A wide display has its box as high as the digits it holds, and room under it
-  const fontHeight = centered ? Math.max(1, Math.min(fitted, Math.floor(layout.height - below))) : fitted
+/** The frequency across the width of its box, at its top. Returns the bottom of the digits. */
+function drawDisplayFrequency(context: CanvasRenderingContext2D, layout: Rect): number {
+  const fontHeight = estimateFontHeightForWidth(context, layout.width, frequency.value, displayFont)
 
   context.font = `${fontHeight}px ${displayFont}`
   context.textAlign = 'left'
   context.textBaseline = 'top'
   context.fillStyle = props.primaryTextColor
   const digits = context.measureText(frequency.value).actualBoundingBoxDescent || fontHeight
-  const top = centered ? layout.top + (layout.height - digits - below) / 2 : layout.top
-  context.fillText(frequency.value, layout.left, top)
-  return top + digits
+  context.fillText(frequency.value, layout.left, layout.top)
+  return layout.top + digits
+}
+
+/**
+ * The height of the display, in CSS pixels, once drawn: that of its content, which follows the width (the digits
+ * fill it). Null until the first draw, which takes the height of the stylesheet.
+ */
+const displayHeight = ref<number | null>(null)
+
+/**
+ * Sets the height of the display to that of its content. The canvas then resizes and is drawn again, at the same
+ * width and so with the same content: the second draw changes nothing.
+ */
+function fitHeight(height: number) {
+  const wanted = Math.ceil(height)
+  if (displayHeight.value === null || Math.abs(displayHeight.value - wanted) >= 1) displayHeight.value = wanted
 }
 function drawMode(context: CanvasRenderingContext2D, modeLayout: Rect) {
   const modeLeft = modeLayout.left
@@ -849,7 +869,7 @@ watch([receiverControls, shownReceiverState, pressedBadge], () => drawDisplay(),
   <canvas
     ref="canvas"
     class="transceiver-control"
-    :style="{cursor}"
+    :style="{cursor, height: displayHeight === null ? undefined : `${displayHeight}px`}"
     @pointerdown="onPointerDown"
     @pointermove="onPointerMove"
     @pointerup="onPointerUp"
@@ -987,7 +1007,7 @@ watch([receiverControls, shownReceiverState, pressedBadge], () => drawDisplay(),
   height: 300px
   overflow: hidden
 
-// A narrow display has its badges above the frequency: it needs less height
+// Until the first draw: the display then takes the height of its content
 @media (max-width: 599px)
   .transceiver-control
     height: 220px
