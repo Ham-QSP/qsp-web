@@ -77,6 +77,13 @@ test('a failed connection shows the steps under way as failed', () => {
   )
 })
 
+test('a connection lost once complete shows no steps', () => {
+  const complete = {signaled: true, sessionEstablished: true, audioFlowing: true, transceiverReady: true}
+  const overlay = rigOverlay(connection('FAILED', complete))
+  assert.equal(overlay?.title, 'The connection to the agent failed')
+  assert.deepEqual(overlay?.steps, [])
+})
+
 test('without an agent, the rig is veiled with a message that tells how to connect one, without steps', () => {
   const overlay = rigOverlay(connection('NOT_CONNECTED', {agentName: null}))
   assert.equal(overlay?.title, 'No agent connected')

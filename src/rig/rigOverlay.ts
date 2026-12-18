@@ -122,10 +122,12 @@ export function connectionSteps(connection: RigConnection): ConnectionStep[] {
 /** The message to show over the rig, or null once every step of the connection is done. */
 export function rigOverlay(connection: RigConnection): RigOverlay | null {
   if (connection.state === 'FAILED') {
+    const steps = connectionSteps(connection)
     return {
       title: 'The connection to the agent failed',
       ...pickAgent(connection),
-      steps: connectionSteps(connection),
+      // Every step done: the connection was complete, then lost. No step failed, so none is shown
+      steps: steps.every((step) => step.status === 'done') ? [] : steps,
     }
   }
   if (CONNECTING.has(connection.state)) {
