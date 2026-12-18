@@ -17,10 +17,13 @@
 
 import {defineStore} from 'pinia'
 import {useAxiosStore} from "@/stores/Axios";
-import {AgentConnection, type AgentSessionDetail, ConnectionState} from "@/components/agent/Signaling";
+import {AgentConnection, ConnectionProgress, type AgentSessionDetail, ConnectionState} from "@/components/agent/Signaling";
 import {QspServerInfo} from "@/components/login/QspServerInfo";
 import {useAgentControlStore} from "@/stores/agentControl";
 import {usePreferencesStore} from "@/stores/preferences";
+
+/** How long the agent has, once the session is open, to give the capabilities of its transceiver. */
+export const TRANSCEIVER_ANSWER_TIMEOUT_MS = 15_000;
 
 export const useAgentConnectionStore = defineStore('agentConnection', {
   state: () => {
@@ -52,6 +55,7 @@ export const useAgentConnectionStore = defineStore('agentConnection', {
     },
     connectToAgent(agent: AgentSessionDetail) {
       this.agentConnectionState.agent = agent;
+      this.agentConnectionState.progress = new ConnectionProgress();
       this.agentConnectionState.state = ConnectionState.INIT;
       console.debug("Connecting to agent " + agent.id);
       const pc = new RTCPeerConnection({
@@ -66,16 +70,24 @@ export const useAgentConnectionStore = defineStore('agentConnection', {
       const dataChannel = pc.createDataChannel("qsp-control");
       dataChannel.onopen = () => {
         console.debug("Data channel open");
-        _this.agentControlStore.registerDataChannel(dataChannel);
+        this.agentControlStore.registerDataChannel(dataChannel);
       };
-      dataChannel.onmessage = (event) => { _this.agentControlStore.messageReceived(event.data)}
+      // A message that cannot be read is logged, not left as an unhandled rejection
+      dataChannel.onmessage = (event) => {
+        this.agentControlStore.messageReceived(event.data)
+          .catch((error) => console.error("Failed to handle an agent control message", error));
+      }
       dataChannel.onclose = () => {
-        _this.agentControlStore.unregisterDataChannel();
+        this.agentControlStore.unregisterDataChannel();
       }
 
-      const _this = this;
-      pc.ontrack = function (event) {
-        _this.changeConnectionState(ConnectionState.CONNECTED);
+      pc.ontrack = (event) => {
+        // The track exists as soon as the answer is applied; it is unmuted when audio comes in
+        const track = event.track;
+        if (!track.muted) this.agentConnectionState.progress.audioFlowing = true;
+        track.addEventListener('unmute', () => {
+          if (this.peerConnection === pc) this.agentConnectionState.progress.audioFlowing = true;
+        });
         const el: HTMLAudioElement = <HTMLAudioElement>document.createElement(event.track.kind);
         el.srcObject = event.streams[0];
         el.autoplay = true;
@@ -86,6 +98,17 @@ export const useAgentConnectionStore = defineStore('agentConnection', {
       };
 
       pc.oniceconnectionstatechange = () => console.log(pc.iceConnectionState);
+      // Connected once the browser and the agent reach each other, not when the answer comes back
+      pc.onconnectionstatechange = () => {
+        if (this.peerConnection !== pc) return;
+        if (pc.connectionState === "connected") {
+          if (!this.agentConnectionState.progress.sessionEstablished) this.watchTransceiverAnswer(pc);
+          this.agentConnectionState.progress.sessionEstablished = true;
+          this.changeConnectionState(ConnectionState.CONNECTED);
+        } else if (pc.connectionState === "failed") {
+          this.changeConnectionState(ConnectionState.FAILED);
+        }
+      };
       pc.onicecandidate = (event) => {
         if (event.candidate === null) {
           this.changeConnectionState(ConnectionState.SIGNALING);
@@ -97,6 +120,7 @@ export const useAgentConnectionStore = defineStore('agentConnection', {
           const signalResponse = this.axiosStore.axios.post(this.signalingUrl("/client/signal"), signalCommand);
           signalResponse
             .then((response) => {
+              this.agentConnectionState.progress.signaled = true;
               this.changeConnectionState(ConnectionState.SESSION_EXCHANGE)
               pc.setRemoteDescription(
                 new RTCSessionDescription({
@@ -125,6 +149,18 @@ export const useAgentConnectionStore = defineStore('agentConnection', {
         .catch((e) => console.log(e));
 
     },
+    /**
+     * The transceiver step fails when the agent has not given the capabilities of its transceiver
+     * [TRANSCEIVER_ANSWER_TIMEOUT_MS] after the session opened (rig off or not linked to the agent).
+     */
+    watchTransceiverAnswer(pc: RTCPeerConnection) {
+      setTimeout(() => {
+        if (this.peerConnection === pc && this.agentControlStore.transceiverCapabilities === null) {
+          console.warn("The transceiver did not answer within " + TRANSCEIVER_ANSWER_TIMEOUT_MS + " ms");
+          this.agentConnectionState.progress.transceiverTimedOut = true;
+        }
+      }, TRANSCEIVER_ANSWER_TIMEOUT_MS);
+    },
     changeConnectionState(newState: ConnectionState) {
       this.agentConnectionState.state = newState;
       console.log("New connection state: " + newState);
@@ -147,7 +183,9 @@ export const useAgentConnectionStore = defineStore('agentConnection', {
       }
 
       // Reset connection state
+      this.agentControlStore.unregisterDataChannel();
       this.agentConnectionState.agent = null;
+      this.agentConnectionState.progress = new ConnectionProgress();
       this.changeConnectionState(ConnectionState.NOT_CONNECTED);
     },
   },

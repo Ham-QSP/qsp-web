@@ -18,3 +18,6 @@
 /// <reference types="vite/client" />
 /// <reference types="unplugin-vue-router/client" />
 /// <reference types="vite-plugin-vue-layouts/client" />
+
+/** The version of this build, from build/appVersion.ts: 0.5.0, 0.4.1-snapshot.42+873e957, 0.4.1-dev.13+873e957. */
+declare const __APP_VERSION__: string

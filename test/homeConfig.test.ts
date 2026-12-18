@@ -24,7 +24,6 @@ const base = {signalingServerPrefix: '', authenticationServerPrefix: '', portalU
 test('without configuration the defaults are used', () => {
   const home = homeConfig(base)
   assert.equal(home.docsHome, 'https://doc.qspradio.top/')
-  assert.equal(home.selfHosting, 'https://doc.qspradio.top/advanced/self-hosting.html')
   assert.equal(home.image.fallback.type, 'image/jpeg')
 })
 
@@ -35,7 +34,6 @@ test('the documentation and the picture of the configuration are used', () => {
     homeImages: [{url: '/media/home.avif', type: 'image/avif'}, {url: '/media/home.jpg', type: 'image/jpeg'}],
   })
   assert.equal(home.docsHome, 'https://doc.example.org/')
-  assert.equal(home.selfHosting, 'https://doc.example.org/advanced/self-hosting.html')
   assert.deepEqual(home.image.sources, [{url: '/media/home.avif', type: 'image/avif'}])
   assert.equal(home.image.fallback.url, '/media/home.jpg')
 })

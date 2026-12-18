@@ -21,7 +21,7 @@
     class="pt-10"
   >
     <h1 class="text-h3 font-weight-bold mb-4">
-      Operate your rig from anywhere.
+      Your rig from anywhere.
     </h1>
     <p class="text-h6 font-weight-regular text-medium-emphasis mb-6 hero-lead">
       QSP puts your own transceiver in a browser tab: tune, change mode and band, and hear the band live — from the
@@ -39,6 +39,8 @@
         size="large"
         variant="outlined"
         :href="docsHome"
+        target="_blank"
+        rel="noopener noreferrer"
       >
         Read the docs
       </v-btn>

@@ -16,9 +16,208 @@
 -->
 
 <template>
-  <TransceiverControl />
+  <div class="rig">
+    <TransceiverControl />
+    <v-overlay
+      :model-value="overlay !== null"
+      contained
+      persistent
+      no-click-animation
+      class="align-center justify-center"
+      scrim="black"
+    >
+      <v-card
+        v-if="overlay"
+        class="connection-card text-center pa-4"
+      >
+        <v-icon
+          :icon="connecting ? 'mdi-radio' : 'mdi-radio-off'"
+          size="40"
+          :color="connecting ? 'primary' : 'warning'"
+          class="align-self-center mb-2"
+        />
+        <v-card-title class="text-wrap">
+          {{ overlay.title }}
+        </v-card-title>
+        <div
+          v-if="overlay.steps.length > 0"
+          class="steps d-flex justify-center ga-6 my-3"
+        >
+          <div
+            v-for="step in overlay.steps"
+            :key="step.key"
+            :class="['step', `step-${step.status}`]"
+            :title="`${step.label}: ${step.status}`"
+          >
+            <v-icon
+              :icon="step.status === 'failed' ? 'mdi-alert-circle' : step.icon"
+              :color="stepColor(step.status)"
+              size="36"
+            />
+            <div class="text-caption mt-1">
+              {{ step.label }}
+            </div>
+          </div>
+        </div>
+        <v-card-text>
+          {{ overlay.text }}
+        </v-card-text>
+        <div
+          v-if="overlay.action"
+          class="px-4 pb-2"
+        >
+          <v-select
+            v-if="overlay.action === 'choose-agent'"
+            :items="agents"
+            item-title="name"
+            item-value="id"
+            return-object
+            :model-value="null"
+            label="Online agents"
+            prepend-inner-icon="mdi-radio"
+            variant="outlined"
+            hide-details
+            @update:model-value="connect"
+          >
+            <template #item="{ props: itemProps, item }">
+              <v-list-item
+                v-bind="itemProps"
+                :subtitle="item.description ?? undefined"
+              />
+            </template>
+          </v-select>
+          <v-btn
+            v-else
+            :to="settingsPage"
+            class="set-up-agent text-none"
+            variant="outlined"
+            prepend-icon="mdi-cog"
+            append-icon="mdi-chevron-right"
+            block
+          >
+            Set up an agent in the station settings
+          </v-btn>
+        </div>
+      </v-card>
+    </v-overlay>
+  </div>
 </template>
 
 <script lang="ts" setup>
-  //
+  import {storeToRefs} from 'pinia'
+  import {useRouter} from 'vue-router'
+  import {useAgentConnectionStore} from '@/stores/AgentConnection'
+  import {useAgentControlStore} from '@/stores/agentControl'
+  import {useAuthentStore} from '@/stores/authent'
+  import {useOnlineAgentsStore} from '@/stores/onlineAgents'
+  import {useStationsStore} from '@/stores/stations'
+  import {agentSettingsPage, rigOverlay, type StepStatus} from '@/rig/rigOverlay'
+  import {type AgentSessionDetail, ConnectionState} from '@/components/agent/Signaling'
+  import {SIGNED_OUT_REDIRECT} from '@/router/access'
+
+  definePage({meta: {requiresAuth: true}})
+
+  const agentConnectionStore = useAgentConnectionStore()
+  const {agentConnectionState} = storeToRefs(agentConnectionStore)
+  const {transceiverCapabilities} = storeToRefs(useAgentControlStore())
+  const onlineAgentsStore = useOnlineAgentsStore()
+  const {agents} = storeToRefs(onlineAgentsStore)
+
+  // The agents of the stations are set up in their settings; the stations are needed for the link
+  const stationIds = ref<string[]>([])
+  const settingsPage = computed(() => agentSettingsPage(stationIds.value))
+  onMounted(async () => {
+    void onlineAgentsStore.refresh()
+    try {
+      stationIds.value = (await useStationsStore().getStations()).map((station) => station.id)
+    } catch (error) {
+      console.warn('Rig: unable to load the stations', error)
+    }
+  })
+
+  function connect(agent: AgentSessionDetail | null) {
+    if (!agent) return
+    // After a failed connection, the old one is closed first
+    if (agentConnectionState.value.state !== ConnectionState.NOT_CONNECTED) agentConnectionStore.disconnectFromAgent()
+    agentConnectionStore.connectToAgent(agent)
+  }
+  const overlay = computed(() => rigOverlay({
+    state: agentConnectionState.value.state,
+    agentName: agentConnectionState.value.agent?.name ?? null,
+    ...agentConnectionState.value.progress,
+    transceiverReady: transceiverCapabilities.value !== null,
+    agentsOnline: agents.value.length,
+  }))
+
+  // A connection under way, with no failed step: the radio shows without its bar
+  const connecting = computed(() => {
+    const steps = overlay.value?.steps ?? []
+    return steps.length > 0 && steps.every((step) => step.status !== 'failed')
+  })
+
+  function stepColor(status: StepStatus): string | undefined {
+    if (status === 'done') return 'success'
+    if (status === 'active') return 'primary'
+    if (status === 'failed') return 'error'
+    return undefined
+  }
+
+  // Signing out on the page leaves it, as opening it signed out does
+  const authentStore = useAuthentStore()
+  const router = useRouter()
+  watch(() => authentStore.isAuthenticated(), (authenticated) => {
+    if (!authenticated) void router.replace(SIGNED_OUT_REDIRECT)
+  })
 </script>
+
+<style scoped lang="sass">
+.rig
+  position: relative
+  height: 100%
+  // The height between the application bar, which Vuetify gives to v-main, and the footer (40 px, AppFooter.vue)
+  min-height: calc(100dvh - var(--v-layout-top, 0px) - 40px)
+
+// The same shape as the list of the agents, in place of it
+.set-up-agent
+  height: 56px !important
+  justify-content: flex-start
+
+.set-up-agent :deep(.v-btn__append)
+  margin-inline-start: auto
+
+// A fixed width and a minimal height, so that the card keeps its size when the steps of the connection show;
+// the content is centered in the height
+.connection-card
+  width: min(540px, calc(100vw - 32px))
+  min-height: 300px
+  display: flex
+  flex-direction: column
+  justify-content: center
+
+.step
+  display: flex
+  flex-direction: column
+  align-items: center
+  min-width: 72px
+
+// Not started: grey and faded
+.step-pending
+  filter: grayscale(1)
+  opacity: 0.38
+
+// Under way: pulses
+.step-active .v-icon
+  animation: step-pulse 1.2s ease-in-out infinite
+
+@keyframes step-pulse
+  0%, 100%
+    transform: scale(1)
+    opacity: 1
+  50%
+    transform: scale(1.15)
+    opacity: 0.55
+
+@media (prefers-reduced-motion: reduce)
+  .step-active .v-icon
+    animation: none
+</style>

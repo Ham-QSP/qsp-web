@@ -15,7 +15,7 @@
     along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 import {computed, ref} from 'vue'
-import {getStartedSteps} from './steps.ts'
+import {getStartedSteps, type StepAgent} from './steps.ts'
 
 /** The part of the authentication store that the Get started box uses. */
 export interface GetStartedAuthent {
@@ -27,6 +27,7 @@ export interface GetStartedAuthent {
 /** The part of the stations store that the Get started box uses. */
 export interface GetStartedStations {
   getStations(): Promise<Array<{id: string}>>
+  getStationAgents(stationId: string): Promise<Array<{id: string | null; displayName: string; sessionId: string | null}>>
 }
 
 /**
@@ -36,6 +37,7 @@ export interface GetStartedStations {
 export function createGetStarted(authent: GetStartedAuthent, stations: GetStartedStations) {
   const authenticated = computed(() => authent.isAuthenticated())
   const stationIds = ref<string[]>([])
+  const agents = ref<StepAgent[]>([])
 
   // With a single station, "Add an agent" goes straight to it
   async function loadStations() {
@@ -44,6 +46,30 @@ export function createGetStarted(authent: GetStartedAuthent, stations: GetStarte
     } catch {
       stationIds.value = []
     }
+    await loadAgents()
+  }
+
+  // An agent is online when it has a session on the signaling server
+  async function loadAgents() {
+    try {
+      const lists = await Promise.all(
+        stationIds.value.map(async (stationId) =>
+          (await stations.getStationAgents(stationId)).flatMap((agent) =>
+            agent.id === null
+              ? []
+              : [{
+                  id: agent.id,
+                  name: agent.displayName || agent.id,
+                  online: agent.sessionId !== null,
+                  to: `/settings/station/${stationId}/agents/${agent.id}`,
+                }],
+          ),
+        ),
+      )
+      agents.value = lists.flat()
+    } catch {
+      agents.value = []
+    }
   }
 
   const steps = computed(() =>
@@ -51,6 +77,7 @@ export function createGetStarted(authent: GetStartedAuthent, stations: GetStarte
       authenticated: authenticated.value,
       docBase: authent.config.docUrl,
       stationIds: stationIds.value,
+      agents: agents.value,
     }),
   )
 
