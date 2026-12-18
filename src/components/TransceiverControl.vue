@@ -610,6 +610,14 @@ function onPointerUp(event: PointerEvent) {
   if (longPress !== null && event.pointerId === longPress.pointerId) releaseLongPress()
 }
 
+/**
+ * A touch is captured by the display at its press, and released after the release: that must not end the press on a
+ * badge, whose click comes next. Only a drag on the frequency ends there.
+ */
+function onLostPointerCapture(event: PointerEvent) {
+  if (drag !== null && event.pointerId === drag.pointerId) endDrag()
+}
+
 function onPointerCancel(event: PointerEvent) {
   if (drag !== null && event.pointerId === drag.pointerId) endDrag()
   if (longPress !== null && event.pointerId === longPress.pointerId) {
@@ -874,7 +882,7 @@ watch([receiverControls, shownReceiverState, pressedBadge], () => drawDisplay(),
     @pointermove="onPointerMove"
     @pointerup="onPointerUp"
     @pointercancel="onPointerCancel"
-    @lostpointercapture="onPointerCancel"
+    @lostpointercapture="onLostPointerCapture"
     @pointerleave="hovered = null"
     @click="onClick"
     @contextmenu.prevent
