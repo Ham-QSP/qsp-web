@@ -26,6 +26,7 @@ import Vuetify, { transformAssetUrls } from 'vite-plugin-vuetify'
 // Utilities
 import { defineConfig } from 'vite'
 import { fileURLToPath, URL } from 'node:url'
+import { buildVersion } from './build/appVersion'
 
 // https://vitejs.dev/config/
 export default defineConfig({
@@ -61,7 +62,11 @@ export default defineConfig({
       },
     }),
   ],
-  define: { 'process.env': {} },
+  define: {
+    'process.env': {},
+    // The version of this build, shown in the footer (build/appVersion.ts)
+    __APP_VERSION__: JSON.stringify(buildVersion(fileURLToPath(new URL('./package.json', import.meta.url)))),
+  },
   resolve: {
     alias: {
       '@': fileURLToPath(new URL('./src', import.meta.url)),

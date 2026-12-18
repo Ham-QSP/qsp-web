@@ -1,6 +1,6 @@
 {
-  "signalingServerPrefix": "http://192.168.10.40:81/signaling",
-  "authenticationServerPrefix": "http://192.168.10.40:81/auth",
+  "signalingServerPrefix": "https://dev.qspradio.top/signaling",
+  "authenticationServerPrefix": "https://dev.qspradio.top/auth",
   "portalUrl": "http://localhost:3000",
   "rolePermissions": {
     "ADMIN": ["administrate"]

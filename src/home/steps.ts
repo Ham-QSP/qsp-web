@@ -31,12 +31,26 @@ export interface StepLink {
   hint?: string
 }
 
+/** An agent of the user, as listed in the "Register an agent" step. */
+export interface StepAgent {
+  id: string
+  name: string
+  /** Connected to the signaling server: green, otherwise red. */
+  online: boolean
+  /** Its page in the portal. */
+  to: string
+}
+
 export interface GetStartedStep {
   id: 'sign-in' | 'add-agent' | 'open-rig'
   title: string
   description: string
   state: StepState
   links: StepLink[]
+  /** A link to the documentation, written after the description. */
+  doc?: {text: string; href: string}
+  /** The agents already registered; they replace the register button. */
+  agents?: StepAgent[]
 }
 
 export interface GetStartedInput {
@@ -45,15 +59,18 @@ export interface GetStartedInput {
   docBase?: string
   /** The stations of the user, when known. */
   stationIds?: string[]
+  /** The agents of the user, when known. */
+  agents?: StepAgent[]
 }
 
 const SIGN_IN_FIRST = 'Sign in first'
 
 /** The three steps of "Get started", as they are shown to a visitor who is signed in or not. */
-export function getStartedSteps({authenticated, docBase, stationIds}: GetStartedInput): GetStartedStep[] {
+export function getStartedSteps({authenticated, docBase, stationIds, agents}: GetStartedInput): GetStartedStep[] {
   const stations = stationIds ?? []
   const agentPage = stations.length === 1 ? `/settings/station/${stations[0]}/agents/new` : '/settings/station'
   const needsSignIn = authenticated ? undefined : SIGN_IN_FIRST
+  const registered = authenticated ? (agents ?? []) : []
   const next: StepState = authenticated ? 'todo' : 'locked'
   return [
     {
@@ -69,12 +86,15 @@ export function getStartedSteps({authenticated, docBase, stationIds}: GetStarted
     {
       id: 'add-agent',
       title: 'Add your agent',
-      description: 'Install the agent next to your rig, then register it in the portal.',
-      state: next,
+      description: 'Register the agent in the portal, then install it next to your rig.',
+      // Done, as the sign in, once an agent is connected
+      state: registered.some((agent) => agent.online) ? 'done' : next,
       links: [
-        {label: 'Install the agent', href: docUrl(docBase, 'getting-started/install-agent.html'), enabled: true},
-        {label: 'Add an agent', to: agentPage, enabled: authenticated, hint: needsSignIn},
+        // Once an agent is registered, its list replaces the register button
+        ...(registered.length > 0 ? [] : [{label: 'Register an agent', to: agentPage, enabled: authenticated, hint: needsSignIn}]),
       ],
+      doc: {text: 'Read the documentation to set up an agent.', href: docUrl(docBase, 'getting-started/install-agent.html')},
+      agents: registered,
     },
     {
       id: 'open-rig',

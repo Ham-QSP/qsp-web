@@ -18,7 +18,14 @@ import {defineStore} from 'pinia'
 import {create, fromBinary, toBinary} from "@bufbuild/protobuf";
 import {
   AgentControlMessageSchema,
+  Band,
   TrxAntenna,
+  TrxBandMessageSchema,
+  TrxFilterMessageSchema,
+  TrxFunction,
+  TrxFunctionMessageSchema,
+  TrxLevel,
+  TrxLevelMessageSchema,
   TrxFrequencyMessageSchema,
   TrxModeMessageSchema,
   TrxVfoFlag,
@@ -27,7 +34,18 @@ import {
   TrxVfoMode,
   type TrxCapabilitiesMessage,
   type RigFrequencyRangeMessage,
+  type TrxModeFilters,
+  type TrxLevelCapability,
+  type TrxFunctionCapability,
 } from "@ham-qsp/proto-files";
+import type {ModeFilters} from "@/rig/filterWidth";
+import type {HamBand} from "@/rig/bands";
+import {
+  type ReceiverCapabilities,
+  type ReceiverControl,
+  type ReceiverFunction,
+  type ReceiverState,
+} from "@/rig/receiverControls";
 
 export enum VfoMode {
   AM = "AM",
@@ -69,6 +87,8 @@ export enum VfoMode {
 export interface VfoState {
   frequency: number
   mode: VfoMode
+  /** The width of the receive filter in Hz; null until the agent tells it. */
+  filterWidth: number | null
 }
 
 export interface TransceiverFrequencyRange {
@@ -87,6 +107,54 @@ export interface TransceiverCapabilities {
   manufacturerName: string
   rxFrequencyRanges: TransceiverFrequencyRange[]
   txFrequencyRanges: TransceiverFrequencyRange[]
+  /** The receive filter widths of each mode; a mode that is not listed has no choice of filter. */
+  filters: ModeFilters[]
+  /** Noise reduction, noise blanker and preamplifier. */
+  receiver: ReceiverCapabilities
+}
+
+const receiverControlByTrxLevel: Partial<Record<TrxLevel, ReceiverControl>> = {
+  [TrxLevel.NOISE_REDUCTION]: 'nr',
+  [TrxLevel.NOISE_BLANKER]: 'nb',
+  [TrxLevel.PREAMP]: 'pre',
+}
+const trxLevelByReceiverControl: Record<ReceiverControl, TrxLevel> = {
+  nr: TrxLevel.NOISE_REDUCTION,
+  nb: TrxLevel.NOISE_BLANKER,
+  pre: TrxLevel.PREAMP,
+}
+const receiverFunctionByTrxFunction: Partial<Record<TrxFunction, ReceiverFunction>> = {
+  [TrxFunction.NOISE_REDUCTION]: 'nr',
+  [TrxFunction.NOISE_BLANKER]: 'nb',
+}
+const trxFunctionByReceiverFunction: Record<ReceiverFunction, TrxFunction> = {
+  nr: TrxFunction.NOISE_REDUCTION,
+  nb: TrxFunction.NOISE_BLANKER,
+}
+
+function mapReceiverCapabilities(
+  levels: TrxLevelCapability[],
+  functions: TrxFunctionCapability[],
+  preampDb: number[],
+): ReceiverCapabilities {
+  const receiver: ReceiverCapabilities = {levels: {}, functions: {}, preampDb: [...preampDb]}
+  for (const level of levels) {
+    const control = receiverControlByTrxLevel[level.level]
+    if (control) {
+      receiver.levels[control] = {
+        readable: level.readable, settable: level.settable, min: level.min, max: level.max, step: level.step,
+      }
+    }
+  }
+  for (const capability of functions) {
+    const control = receiverFunctionByTrxFunction[capability.function]
+    if (control) receiver.functions[control] = {readable: capability.readable, settable: capability.settable}
+  }
+  return receiver
+}
+
+function emptyReceiverState(): ReceiverState {
+  return {levels: {}, functions: {}}
 }
 
 const vfoModeByTrxMode: Partial<Record<TrxVfoMode, VfoMode>> = {
@@ -177,6 +245,12 @@ function mapFrequencyRange(range: RigFrequencyRangeMessage): TransceiverFrequenc
   }
 }
 
+function mapModeFilters(filters: TrxModeFilters): ModeFilters | null {
+  const mode = vfoModeByTrxMode[filters.mode]
+  if (mode === undefined) return null
+  return {mode, normalWidthHz: filters.normalWidthHz, widthsHz: [...filters.widthsHz]}
+}
+
 function mapTransceiverCapabilities(capabilities: TrxCapabilitiesMessage): TransceiverCapabilities {
   return {
     rigModel: capabilities.rigModel,
@@ -184,6 +258,10 @@ function mapTransceiverCapabilities(capabilities: TrxCapabilitiesMessage): Trans
     manufacturerName: capabilities.manufacturerName,
     rxFrequencyRanges: capabilities.rxFrequencyRanges.map(mapFrequencyRange),
     txFrequencyRanges: capabilities.txFrequencyRanges.map(mapFrequencyRange),
+    filters: capabilities.filters
+      .map(mapModeFilters)
+      .filter((filters): filters is ModeFilters => filters !== null),
+    receiver: mapReceiverCapabilities(capabilities.levels, capabilities.functions, capabilities.preampDb),
   }
 }
 
@@ -210,15 +288,24 @@ export const useAgentControlStore = defineStore('agentControl', {
     const dataChannel = ref<RTCDataChannel | null>(null)
     const vfoState = ref<VfoState | null>(null)
     const transceiverCapabilities = ref<TransceiverCapabilities | null>(null)
-    return {dataChannel: dataChannel, vfoState: vfoState, transceiverCapabilities: transceiverCapabilities}
+    /** Noise reduction, noise blanker and preamplifier, as the agent told them or as they were just set. */
+    const receiverState = ref<ReceiverState>(emptyReceiverState())
+    return {
+      dataChannel: dataChannel,
+      vfoState: vfoState,
+      transceiverCapabilities: transceiverCapabilities,
+      receiverState: receiverState,
+    }
   },
   actions: {
     registerDataChannel(dataChannel: RTCDataChannel) {
       this.dataChannel = dataChannel;
       this.vfoState = {frequency: 0,
         mode: VfoMode.AM,
+        filterWidth: null,
       };
       this.transceiverCapabilities = null;
+      this.receiverState = emptyReceiverState();
 
       const helloMessage = create(AgentControlMessageSchema, {
         message: {
@@ -241,6 +328,7 @@ export const useAgentControlStore = defineStore('agentControl', {
       this.dataChannel = null;
       this.vfoState = null;
       this.transceiverCapabilities = null;
+      this.receiverState = emptyReceiverState();
     },
     async messageReceived(message: string | Blob | ArrayBuffer | Uint8Array) {
       if (typeof message === "string") {
@@ -277,6 +365,17 @@ export const useAgentControlStore = defineStore('agentControl', {
           }
 
           this.vfoState.mode = mode;
+        }
+        else if (transceiverMessage.case === "levelMessage") {
+          const control = receiverControlByTrxLevel[transceiverMessage.value.level];
+          if (control) this.receiverState.levels[control] = transceiverMessage.value.value;
+        }
+        else if (transceiverMessage.case === "functionMessage") {
+          const control = receiverFunctionByTrxFunction[transceiverMessage.value.function];
+          if (control) this.receiverState.functions[control] = transceiverMessage.value.enabled;
+        }
+        else if (transceiverMessage.case === "filterMessage") {
+          this.vfoState.filterWidth = transceiverMessage.value.widthHz;
         }
         else if (transceiverMessage.case === "trxCapabilitiesMessage") {
           this.transceiverCapabilities = mapTransceiverCapabilities(transceiverMessage.value);
@@ -335,6 +434,91 @@ export const useAgentControlStore = defineStore('agentControl', {
       if (this.vfoState !== null) {
         this.vfoState.mode = mode;
       }
+    },
+    setFilterWidth(width: number) {
+      if (!isDataChannelReady(this.dataChannel, "set filter width")) {
+        return;
+      }
+
+      const filterMessage = create(AgentControlMessageSchema, {
+        message: {
+          case: "transceiver",
+          value: {
+            transceiverMessage: {
+              case: "filterMessage",
+              value: create(TrxFilterMessageSchema, {vfoId: 0, widthHz: width}),
+            },
+          },
+        },
+      });
+
+      this.dataChannel.send(toBinary(AgentControlMessageSchema, filterMessage));
+
+      if (this.vfoState !== null) {
+        this.vfoState.filterWidth = width;
+      }
+    },
+    setReceiverLevel(control: ReceiverControl, value: number) {
+      if (!isDataChannelReady(this.dataChannel, "set level")) {
+        return;
+      }
+
+      const levelMessage = create(AgentControlMessageSchema, {
+        message: {
+          case: "transceiver",
+          value: {
+            transceiverMessage: {
+              case: "levelMessage",
+              value: create(TrxLevelMessageSchema, {vfoId: 0, level: trxLevelByReceiverControl[control], value}),
+            },
+          },
+        },
+      });
+
+      this.dataChannel.send(toBinary(AgentControlMessageSchema, levelMessage));
+      this.receiverState.levels[control] = value;
+    },
+    setReceiverFunction(control: ReceiverFunction, enabled: boolean) {
+      if (!isDataChannelReady(this.dataChannel, "set function")) {
+        return;
+      }
+
+      const functionMessage = create(AgentControlMessageSchema, {
+        message: {
+          case: "transceiver",
+          value: {
+            transceiverMessage: {
+              case: "functionMessage",
+              value: create(TrxFunctionMessageSchema, {
+                vfoId: 0, function: trxFunctionByReceiverFunction[control], enabled,
+              }),
+            },
+          },
+        },
+      });
+
+      this.dataChannel.send(toBinary(AgentControlMessageSchema, functionMessage));
+      this.receiverState.functions[control] = enabled;
+    },
+    /** Asks the transceiver for a band: it goes back to where it was on it, as with its own band keys. */
+    setBand(band: HamBand) {
+      if (!isDataChannelReady(this.dataChannel, "change band")) {
+        return;
+      }
+
+      const bandMessage = create(AgentControlMessageSchema, {
+        message: {
+          case: "transceiver",
+          value: {
+            transceiverMessage: {
+              case: "bandMessage",
+              value: create(TrxBandMessageSchema, {vfoId: 0, band: band.code as Band}),
+            },
+          },
+        },
+      });
+
+      this.dataChannel.send(toBinary(AgentControlMessageSchema, bandMessage));
     },
     bandUp() {
       this.sendVfoOperation(TrxVfoOperation.BAND_UP)

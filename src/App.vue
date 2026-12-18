@@ -28,7 +28,10 @@
       </v-app-bar-title>
 
       <template #append>
-        <v-btn to="/rig">
+        <v-btn
+          to="/rig"
+          :disabled="!authentStore.isAuthenticated()"
+        >
           Rig
         </v-btn>
         <DocsButton />
@@ -38,17 +41,26 @@
         <LoginButton />
       </template>
     </v-app-bar>
-    <v-main>
-      <router-view />
-    </v-main>
+    <!-- The layout of the page: its v-main and the footer -->
+    <router-view />
   </v-app>
 </template>
 
 <script lang="ts" setup>
 import {useInputDispatcherStore} from '@/stores/inputDispatcher'
 import {usePreferencesStore} from '@/stores/preferences'
+import {useAuthentStore} from '@/stores/authent'
+import {useOnlineAgentsStore} from '@/stores/onlineAgents'
 
 const inputDispatcherStore = useInputDispatcherStore()
+const authentStore = useAuthentStore()
+const onlineAgentsStore = useOnlineAgentsStore()
+
+// The online agents are followed while the user is signed in
+watch(() => authentStore.isAuthenticated(), (authenticated) => {
+  if (authenticated) onlineAgentsStore.start()
+  else onlineAgentsStore.stop()
+}, {immediate: true})
 
 function handleKeydown(event: KeyboardEvent) {
   inputDispatcherStore.dispatchKeyboardEvent(event)

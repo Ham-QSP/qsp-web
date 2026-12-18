@@ -22,7 +22,6 @@ import {homeImageSources} from './images.ts'
 export function homeConfig(config: AppConfig) {
   return {
     docsHome: docUrl(config.docUrl),
-    selfHosting: docUrl(config.docUrl, 'advanced/self-hosting.html'),
     image: homeImageSources(config.homeImages),
   }
 }

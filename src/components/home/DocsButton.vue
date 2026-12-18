@@ -20,6 +20,8 @@
   <v-btn
     class="d-none d-sm-flex"
     :href="docsHome"
+    target="_blank"
+    rel="noopener noreferrer"
   >
     Docs
   </v-btn>

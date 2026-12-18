@@ -1,0 +1,164 @@
+/*
+    Copyright (C) 2026 Florian MAZEN
+
+    This program is free software: you can redistribute it and/or modify
+    it under the terms of the GNU Affero General Public License as
+    published by the Free Software Foundation, either version 3 of the
+    License, or (at your option) any later version.
+
+    This program is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU Affero General Public License for more details.
+
+    You should have received a copy of the GNU Affero General Public License
+    along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+/**
+ * The controls of the receiver on the display: noise reduction (NR), noise blanker (NB) and preamplifier (PRE). Each
+ * shows as a badge when the transceiver offers it: a tap switches it on or off, a long press opens its settings.
+ */
+
+export type ReceiverControl = 'nr' | 'nb' | 'pre'
+/** The controls that are also a function of the rig, switched on or off apart from their level. */
+export type ReceiverFunction = 'nr' | 'nb'
+
+export const RECEIVER_CONTROLS: readonly ReceiverControl[] = ['nr', 'nb', 'pre']
+
+export interface LevelCapability {
+  readable: boolean
+  settable: boolean
+  min: number
+  max: number
+  /** The step between two values; 0 when the rig does not give it. */
+  step: number
+}
+
+export interface FunctionCapability {
+  readable: boolean
+  settable: boolean
+}
+
+/** What the transceiver offers for these controls. */
+export interface ReceiverCapabilities {
+  levels: Partial<Record<ReceiverControl, LevelCapability>>
+  functions: Partial<Record<ReceiverFunction, FunctionCapability>>
+  /** The gains of the preamplifier in dB, without 0 (off). */
+  preampDb: number[]
+}
+
+/** The values the agent told, or that were just set. */
+export interface ReceiverState {
+  levels: Partial<Record<ReceiverControl, number>>
+  functions: Partial<Record<ReceiverFunction, boolean>>
+}
+
+export const NO_RECEIVER_CAPABILITIES: ReceiverCapabilities = {levels: {}, functions: {}, preampDb: []}
+
+function isFunction(control: ReceiverControl): control is ReceiverFunction {
+  return control === 'nr' || control === 'nb'
+}
+
+/** The control can be switched on or off as a function of the rig. */
+export function hasSwitch(control: ReceiverControl, capabilities: ReceiverCapabilities): boolean {
+  return isFunction(control) && capabilities.functions[control]?.settable === true
+}
+
+/** The level of the control can be set. */
+export function hasLevel(control: ReceiverControl, capabilities: ReceiverCapabilities): boolean {
+  return capabilities.levels[control]?.settable === true
+}
+
+/** The badges to show, in order: a control is shown when it can be set. */
+export function availableControls(capabilities: ReceiverCapabilities): ReceiverControl[] {
+  return RECEIVER_CONTROLS.filter((control) => {
+    if (control === 'pre') return hasLevel('pre', capabilities) && capabilities.preampDb.length > 0
+    return hasSwitch(control, capabilities) || hasLevel(control, capabilities)
+  })
+}
+
+/**
+ * Whether the control is on. NR and NB follow their function when the rig has one; without it, as with the
+ * preamplifier, a level above 0 is on.
+ */
+export function isActive(control: ReceiverControl, capabilities: ReceiverCapabilities, state: ReceiverState): boolean {
+  if (isFunction(control) && capabilities.functions[control]) return state.functions[control] === true
+  return (state.levels[control] ?? 0) > 0
+}
+
+/** The level from 0 to 1 within the range of the rig, or null when it is not known. */
+export function levelRatio(control: ReceiverControl, capabilities: ReceiverCapabilities, state: ReceiverState): number | null {
+  const capability = capabilities.levels[control]
+  const value = state.levels[control]
+  if (!capability || value === undefined) return null
+  if (capability.max <= capability.min) return null
+  return Math.min(1, Math.max(0, (value - capability.min) / (capability.max - capability.min)))
+}
+
+/** The text of the badge: the gain of the preamplifier when it is on. */
+export function badgeText(control: ReceiverControl, capabilities: ReceiverCapabilities, state: ReceiverState): string {
+  if (control === 'pre') {
+    const gain = Math.round(state.levels.pre ?? 0)
+    return gain > 0 ? `P${gain}` : 'PRE'
+  }
+  return control.toUpperCase()
+}
+
+/** The choices of the preamplifier: off (0), then the gains, lowest first. */
+export function preampChoices(preampDb: readonly number[]): number[] {
+  return [0, ...[...new Set(preampDb)].filter((gain) => gain > 0).sort((a, b) => a - b)]
+}
+
+/** A level rounded to the step of the rig, within its range. */
+export function snapLevel(value: number, capability: LevelCapability): number {
+  const clamped = Math.min(capability.max, Math.max(capability.min, value))
+  if (capability.step <= 0) return clamped
+  const steps = Math.round((clamped - capability.min) / capability.step)
+  return Math.min(capability.max, Number((capability.min + steps * capability.step).toFixed(6)))
+}
+
+/** What a tap on a badge sends. */
+export type ReceiverCommand =
+  | {kind: 'function', control: ReceiverFunction, enabled: boolean}
+  | {kind: 'level', control: ReceiverControl, value: number}
+
+/**
+ * The command of a tap: the function switched when the rig has one, otherwise the level set to 0 or back to the last
+ * one used (the lowest gain of the preamplifier, or the middle of the range, when there is none yet).
+ */
+export function toggleCommand(
+  control: ReceiverControl,
+  capabilities: ReceiverCapabilities,
+  state: ReceiverState,
+  lastLevels: Partial<Record<ReceiverControl, number>>,
+): ReceiverCommand | null {
+  const active = isActive(control, capabilities, state)
+  if (isFunction(control) && hasSwitch(control, capabilities)) return {kind: 'function', control, enabled: !active}
+
+  const capability = capabilities.levels[control]
+  if (!capability?.settable) return null
+  if (active) return {kind: 'level', control, value: control === 'pre' ? 0 : capability.min}
+
+  if (control === 'pre') {
+    const gains = preampChoices(capabilities.preampDb).slice(1)
+    if (gains.length === 0) return null
+    const last = lastLevels.pre
+    return {kind: 'level', control, value: last !== undefined && gains.includes(last) ? last : gains[0]}
+  }
+  const last = lastLevels[control]
+  const value = last !== undefined && last > capability.min ? last : (capability.min + capability.max) / 2
+  return {kind: 'level', control, value: snapLevel(value, capability)}
+}
+
+/** A level for people, in % of the range of the rig. */
+export function formatLevel(ratio: number): string {
+  return `${Math.round(ratio * 100)} %`
+}
+
+/** The name of a control, for the title of its menu. */
+export function controlName(control: ReceiverControl): string {
+  if (control === 'nr') return 'Noise reduction'
+  if (control === 'nb') return 'Noise blanker'
+  return 'Preamplifier'
+}

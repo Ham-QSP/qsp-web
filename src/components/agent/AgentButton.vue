@@ -21,6 +21,7 @@ import {type AgentSessionDetail, ConnectionState} from "@/components/agent/Signa
 import {useAgentConnectionStore} from "@/stores/AgentConnection";
 import {useAuthentStore} from "@/stores/authent";
 import {useAgentControlStore} from "@/stores/agentControl";
+import {useOnlineAgentsStore} from "@/stores/onlineAgents";
 
 const agentStore = useAgentConnectionStore()
 const {agentConnectionState} = storeToRefs(agentStore)
@@ -29,12 +30,14 @@ const {transceiverCapabilities} = storeToRefs(agentControlStore)
 
 const authentStore = useAuthentStore();
 
-const agentList = ref<AgentSessionDetail[]>([])
+const onlineAgentsStore = useOnlineAgentsStore()
+// Kept up to date by the event stream; loaded again at the opening of the menu while the stream is not open
+const {agents: agentList} = storeToRefs(onlineAgentsStore)
 
 const menu = ref(false)
 
 async function loadRadios() {
-  agentList.value = await agentStore.getOnlineAgents();
+  await onlineAgentsStore.refresh();
 }
 
 const agentClick = async (agent: AgentSessionDetail) => {

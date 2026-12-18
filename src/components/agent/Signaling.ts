@@ -23,9 +23,22 @@ export class AgentSessionDetail {
   type: string | null = null
 }
 
+/** How far the connection to the agent went, for the steps shown on the rig. */
+export class ConnectionProgress {
+  /** The answer of the agent came back through the signaling server. */
+  signaled = false;
+  /** The WebRTC connection between the browser and the agent is open. */
+  sessionEstablished = false;
+  /** Audio of the rig is coming in. */
+  audioFlowing = false;
+  /** The agent did not give the capabilities of its transceiver in time after the session opened. */
+  transceiverTimedOut = false;
+}
+
 export class AgentConnection {
   agent: AgentSessionDetail | null = null;
   state: ConnectionState = ConnectionState.NOT_CONNECTED;
+  progress: ConnectionProgress = new ConnectionProgress();
 }
 
 export enum ConnectionState {
