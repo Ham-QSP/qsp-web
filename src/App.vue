@@ -41,9 +41,8 @@
         <LoginButton />
       </template>
     </v-app-bar>
-    <v-main>
-      <router-view />
-    </v-main>
+    <!-- The layout of the page: its v-main and the footer -->
+    <router-view />
   </v-app>
 </template>
 

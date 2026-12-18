@@ -15,14 +15,16 @@
     along with this program.  If not, see <https://www.gnu.org/licenses/>.
 -->
 
+<!--
+  Inside the v-app of App.vue, which holds the application bar: the page fills the height of the window below the bar,
+  and the footer comes after it, at the bottom of a short page and at the end of a long one.
+-->
 <template>
-  <v-app>
-    <v-main>
-      <router-view />
-    </v-main>
+  <v-main>
+    <router-view />
+  </v-main>
 
-    <AppFooter />
-  </v-app>
+  <AppFooter />
 </template>
 
 <script lang="ts" setup>

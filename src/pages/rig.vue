@@ -174,7 +174,8 @@
 .rig
   position: relative
   height: 100%
-  min-height: calc(100vh - 64px)
+  // The height between the application bar, which Vuetify gives to v-main, and the footer (40 px, AppFooter.vue)
+  min-height: calc(100dvh - var(--v-layout-top, 0px) - 40px)
 
 // The same shape as the list of the agents, in place of it
 .set-up-agent

@@ -16,9 +16,13 @@
 -->
 
 <template>
+  <!--
+    Not fixed: after the page, which fills the height of the window (v-main grows), so that it shows at the bottom of
+    a short page and is reached by scrolling down a long one.
+  -->
   <v-footer
     height="40"
-    app
+    class="flex-grow-0"
   >
     <a
       v-for="item in items"
@@ -39,7 +43,7 @@
       class="text-caption text-disabled"
       style="position: absolute; right: 16px;"
     >
-      &copy; 2026-{{ (new Date()).getFullYear() }} <span class="d-none d-sm-inline-block">Florian MAZEN</span>
+      &copy; 2026-{{ (new Date()).getFullYear() }} <span class="d-none d-sm-inline-block">Florian MAZEN (F4FEZ)</span>
       —
       <a
         class="text-decoration-none on-surface"
