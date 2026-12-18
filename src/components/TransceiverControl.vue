@@ -55,6 +55,7 @@ import {
 } from '@/rig/receiverControls'
 import {filterWidths, formatFilterWidth, normalFilterWidth} from '@/rig/filterWidth'
 import {drawFilterBadge, filterShapeRatio} from '@/rig/filterBadge'
+import {bandAt, bandBadgeText, receivableBands, type HamBand} from '@/rig/bands'
 
 const props = withDefaults(defineProps<{
   backgroundColor?: string
@@ -89,6 +90,10 @@ const frequency = computed(() => {
   return value.toLocaleString('de-DE')
 })
 const mode = computed(() => vfoState.value?.mode ?? '')
+/** The band of the frequency on the display, null outside the amateur bands. */
+const band = computed(() => bandAt(dragFrequency.value ?? vfoState.value?.frequency ?? 0))
+/** The bands to choose from: those the transceiver receives on. */
+const bands = computed(() => receivableBands(transceiverCapabilities.value?.rxFrequencyRanges ?? []))
 /** The widths of the receive filter in the current mode; empty when the mode has no choice, and then no badge. */
 const widths = computed(() => filterWidths(transceiverCapabilities.value?.filters ?? [], mode.value))
 const normalWidth = computed(() => normalFilterWidth(transceiverCapabilities.value?.filters ?? [], mode.value))
@@ -149,15 +154,20 @@ const compactLayoutParameter: CompactLayoutParameter = {
   frequencyMinHeight: 40,
 }
 
+/** The badge of the band, under the digits of the frequency. */
+const BAND_BADGE_WIDTH = 64
+const BAND_BADGE_HEIGHT = 22
+const BAND_BADGE_GAP = 8
+
 let resizeObserver: ResizeObserver | null = null
 let yoga: Yoga | null = null
 
 /** The clickable parts of the display. */
-type DisplayPart = 'mode' | 'frequency' | 'filter' | ReceiverControl
+type DisplayPart = 'mode' | 'frequency' | 'filter' | 'band' | ReceiverControl
 /** The clickable parts, as last drawn. */
 let hitBoxes: HitBox<DisplayPart>[] = []
 /** The badges that open a menu, and their rectangles as last drawn: a badge not shown has none. */
-type BadgePart = 'mode' | 'filter' | ReceiverControl
+type BadgePart = 'mode' | 'filter' | 'band' | ReceiverControl
 let badges: Partial<Record<BadgePart, Rect>> = {}
 
 interface LayoutParameter {
@@ -248,11 +258,28 @@ function drawDisplay() {
 
     if (vfoState.value != null) {
       const frequencyRect = absoluteRect(displayLayout.frequencyNode)
-      drawDisplayFrequency(context, frequencyRect, displayLayout.compact)
+      const textBottom = drawDisplayFrequency(context, frequencyRect, displayLayout.compact)
       const modeRect = absoluteRect(displayLayout.modeNode)
       drawMode(context, modeRect)
       hitBoxes = [{id: 'frequency', ...frequencyRect}, {id: 'mode', ...modeRect}]
       badges.mode = modeRect
+      if (frequency.value !== '') {
+        // Over the box of the frequency, which is taller than its digits: drawn after it, it is hit first
+        const bandRect = {
+          left: frequencyRect.left, top: textBottom + BAND_BADGE_GAP, width: BAND_BADGE_WIDTH, height: BAND_BADGE_HEIGHT,
+        }
+        drawReceiverBadge(context, bandRect, {
+          text: bandBadgeText(band.value),
+          active: band.value !== null,
+          ratio: null,
+          pressed: false,
+          color: props.highlightColor,
+          activeTextColor: props.highlightTextColor,
+          fontFamily: displayFont,
+        })
+        badges.band = bandRect
+        hitBoxes.push({id: 'band', ...bandRect})
+      }
       if (widths.value.length > 0) {
         const filterRect = absoluteRect(displayLayout.filterNode)
         drawFilter(context, filterRect)
@@ -426,16 +453,24 @@ function estimateFontHeightForWidth(
   return Math.max(1, Math.floor(baseFontHeight * width / measuredWidth))
 }
 
-/** The frequency across the width of its box; centered in the height on a narrow display, where the box is tall. */
-function drawDisplayFrequency(context: CanvasRenderingContext2D, layout: Rect, centered: boolean) {
+/**
+ * The frequency across the width of its box, with room under it for the badge of the band; centered in the height
+ * with that badge on a narrow display, where the box is tall. Returns the bottom of the digits.
+ */
+function drawDisplayFrequency(context: CanvasRenderingContext2D, layout: Rect, centered: boolean): number {
+  const below = BAND_BADGE_GAP + BAND_BADGE_HEIGHT
   const fitted = estimateFontHeightForWidth(context, layout.width, frequency.value, displayFont)
-  const fontHeight = centered ? Math.min(fitted, Math.floor(layout.height)) : fitted
+  // A wide display has its box as high as the digits it holds, and room under it
+  const fontHeight = centered ? Math.max(1, Math.min(fitted, Math.floor(layout.height - below))) : fitted
 
   context.font = `${fontHeight}px ${displayFont}`
   context.textAlign = 'left'
-  context.textBaseline = centered ? 'middle' : 'top'
+  context.textBaseline = 'top'
   context.fillStyle = props.primaryTextColor
-  context.fillText(frequency.value, layout.left, centered ? layout.top + layout.height / 2 : layout.top)
+  const digits = context.measureText(frequency.value).actualBoundingBoxDescent || fontHeight
+  const top = centered ? layout.top + (layout.height - digits - below) / 2 : layout.top
+  context.fillText(frequency.value, layout.left, top)
+  return top + digits
 }
 function drawMode(context: CanvasRenderingContext2D, modeLayout: Rect) {
   const modeLeft = modeLayout.left
@@ -676,6 +711,14 @@ function endDrag() {
 
 /** The badge whose menu is open, if any. */
 const openMenu = ref<BadgePart | null>(null)
+/**
+ * The badge whose menu shows in the menu: the last one opened. It stays while the menu fades out, so that the menu
+ * does not show the content of another badge as it closes.
+ */
+const shownMenu = ref<BadgePart | null>(null)
+watch(openMenu, (part) => {
+  if (part !== null) shownMenu.value = part
+})
 /** Where the menu opens, in the viewport: under its badge. */
 const menuTarget = ref<[number, number]>([0, 0])
 /** The modes to choose from, taken when the menu opens: the ones the transceiver offers at the frequency. */
@@ -693,7 +736,7 @@ function onClick(event: MouseEvent) {
     if (press !== null && press.part === part && !press.fired && !press.cancelled) toggleReceiverControl(part)
     return
   }
-  if (part === 'mode' || part === 'filter') openBadgeMenu(part)
+  if (part === 'mode' || part === 'filter' || part === 'band') openBadgeMenu(part)
 }
 
 function toggleReceiverControl(control: ReceiverControl) {
@@ -753,17 +796,22 @@ function selectMode(choice: string) {
   openMenu.value = null
 }
 
+function selectBand(choice: HamBand) {
+  agentControlStore.setBand(choice)
+  openMenu.value = null
+}
+
 function selectFilterWidth(width: number) {
   agentControlStore.setFilterWidth(width)
   openMenu.value = null
 }
 
-/** The cursor of the canvas: a drag on the frequency, a click on the mode or the filter. */
+/** The cursor of the canvas: a drag on the frequency, a click on a badge. */
 const cursor = computed(() => {
   if (slider.value?.axis === 'vertical') return 'ns-resize'
   if (slider.value?.axis === 'horizontal') return 'ew-resize'
   if (slider.value !== null || hovered.value === 'frequency') return 'move'
-  if (hovered.value === 'mode' || hovered.value === 'filter' || isReceiverControl(hovered.value)) return 'pointer'
+  if (hovered.value === 'mode' || hovered.value === 'filter' || hovered.value === 'band' || isReceiverControl(hovered.value)) return 'pointer'
   return 'default'
 })
 
@@ -792,7 +840,7 @@ onBeforeUnmount(() => {
 
 watch(props, () => drawDisplay())
 watch(frequency, () => drawDisplay())
-watch(mode, () => drawDisplay())
+watch([mode, band], () => drawDisplay())
 watch([filterText, widths], () => drawDisplay())
 watch([receiverControls, shownReceiverState, pressedBadge], () => drawDisplay(), {deep: true})
 </script>
@@ -828,17 +876,17 @@ watch([receiverControls, shownReceiverState, pressedBadge], () => drawDisplay(),
     @update:model-value="onMenuToggle"
   >
     <ReceiverControlMenu
-      v-if="openMenu === 'nr' || openMenu === 'nb'"
-      :control="openMenu"
-      :switchable="hasSwitch(openMenu, receiverCapabilities)"
-      :active="isActive(openMenu, receiverCapabilities, shownReceiverState)"
-      :level="hasLevel(openMenu, receiverCapabilities) ? receiverCapabilities.levels[openMenu] : undefined"
-      :value="shownReceiverState.levels[openMenu]"
-      @switch="(enabled) => openMenu && onReceiverSwitch(openMenu, enabled)"
-      @level="(value, final) => openMenu && onReceiverLevel(openMenu, value, final)"
+      v-if="shownMenu === 'nr' || shownMenu === 'nb'"
+      :control="shownMenu"
+      :switchable="hasSwitch(shownMenu, receiverCapabilities)"
+      :active="isActive(shownMenu, receiverCapabilities, shownReceiverState)"
+      :level="hasLevel(shownMenu, receiverCapabilities) ? receiverCapabilities.levels[shownMenu] : undefined"
+      :value="shownReceiverState.levels[shownMenu]"
+      @switch="(enabled) => shownMenu && onReceiverSwitch(shownMenu, enabled)"
+      @level="(value, final) => shownMenu && onReceiverLevel(shownMenu, value, final)"
     />
     <v-list
-      v-else-if="openMenu === 'pre'"
+      v-else-if="shownMenu === 'pre'"
       density="compact"
       class="badge-menu"
       :selected="[Math.round(shownReceiverState.levels.pre ?? 0)]"
@@ -853,24 +901,49 @@ watch([receiverControls, shownReceiverState, pressedBadge], () => drawDisplay(),
         @click="selectPreamp(gain)"
       />
     </v-list>
-    <v-list
-      v-else-if="openMenu === 'mode'"
-      density="compact"
-      class="badge-menu"
-      :selected="[mode]"
+    <v-card
+      v-else-if="shownMenu === 'band'"
+      class="badge-menu pa-2"
     >
-      <v-list-subheader>Mode</v-list-subheader>
-      <v-list-item
-        v-for="choice in modeChoices"
-        :key="choice"
-        :value="choice"
-        :title="choice"
-        color="primary"
-        @click="selectMode(choice)"
-      />
-    </v-list>
+      <v-card-subtitle class="px-1 pb-2">
+        Band
+      </v-card-subtitle>
+      <div class="band-grid">
+        <v-btn
+          v-for="choice in bands"
+          :key="choice.name"
+          :color="choice.name === band?.name ? 'primary' : undefined"
+          :variant="choice.name === band?.name ? 'flat' : 'tonal'"
+          class="text-none"
+          size="small"
+          @click="selectBand(choice)"
+        >
+          {{ choice.name }}
+        </v-btn>
+      </div>
+    </v-card>
+    <v-card
+      v-else-if="shownMenu === 'mode'"
+      class="badge-menu pa-2"
+    >
+      <v-card-subtitle class="px-1 pb-2">
+        Mode
+      </v-card-subtitle>
+      <div class="mode-grid">
+        <v-btn
+          v-for="choice in modeChoices"
+          :key="choice"
+          :color="choice === mode ? 'primary' : undefined"
+          :variant="choice === mode ? 'flat' : 'tonal'"
+          size="small"
+          @click="selectMode(choice)"
+        >
+          {{ choice }}
+        </v-btn>
+      </div>
+    </v-card>
     <v-list
-      v-else
+      v-else-if="shownMenu === 'filter'"
       density="compact"
       class="badge-menu"
       :selected="filterWidth === null ? [] : [filterWidth]"
@@ -933,4 +1006,16 @@ canvas
 .badge-menu
   max-height: min(400px, 60vh)
   overflow-y: auto
+
+// The bands in a mosaic, four to a row, from the lowest to the highest
+.band-grid
+  display: grid
+  grid-template-columns: repeat(4, 64px)
+  gap: 6px
+
+// The modes in a mosaic too, three to a row: their names are longer (PKTUSB)
+.mode-grid
+  display: grid
+  grid-template-columns: repeat(3, 84px)
+  gap: 6px
 </style>

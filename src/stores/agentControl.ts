@@ -18,7 +18,9 @@ import {defineStore} from 'pinia'
 import {create, fromBinary, toBinary} from "@bufbuild/protobuf";
 import {
   AgentControlMessageSchema,
+  Band,
   TrxAntenna,
+  TrxBandMessageSchema,
   TrxFilterMessageSchema,
   TrxFunction,
   TrxFunctionMessageSchema,
@@ -37,6 +39,7 @@ import {
   type TrxFunctionCapability,
 } from "@ham-qsp/proto-files";
 import type {ModeFilters} from "@/rig/filterWidth";
+import type {HamBand} from "@/rig/bands";
 import {
   type ReceiverCapabilities,
   type ReceiverControl,
@@ -496,6 +499,26 @@ export const useAgentControlStore = defineStore('agentControl', {
 
       this.dataChannel.send(toBinary(AgentControlMessageSchema, functionMessage));
       this.receiverState.functions[control] = enabled;
+    },
+    /** Asks the transceiver for a band: it goes back to where it was on it, as with its own band keys. */
+    setBand(band: HamBand) {
+      if (!isDataChannelReady(this.dataChannel, "change band")) {
+        return;
+      }
+
+      const bandMessage = create(AgentControlMessageSchema, {
+        message: {
+          case: "transceiver",
+          value: {
+            transceiverMessage: {
+              case: "bandMessage",
+              value: create(TrxBandMessageSchema, {vfoId: 0, band: band.code as Band}),
+            },
+          },
+        },
+      });
+
+      this.dataChannel.send(toBinary(AgentControlMessageSchema, bandMessage));
     },
     bandUp() {
       this.sendVfoOperation(TrxVfoOperation.BAND_UP)
