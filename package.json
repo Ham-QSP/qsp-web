@@ -35,9 +35,9 @@
     "@vitejs/plugin-vue": "^6",
     "@vue/eslint-config-typescript": "^14.9",
     "@vue/tsconfig": "^0.9",
-    "eslint": "9.26",
+    "eslint": "^9.39",
     "eslint-plugin-vue": "^9.30",
-    "npm-run-all2": "^7.0",
+    "npm-run-all2": "^9",
     "pinia": "^3.0",
     "sass": "1.108",
     "sass-embedded": "^1.108",
@@ -50,5 +50,10 @@
     "vite-plugin-vuetify": "^2.0",
     "vue-router": "^4.6",
     "vue-tsc": "^2.1"
+  },
+  "resolutions": {
+    "**/unplugin-auto-import/minimatch": "^11.0.8",
+    "**/@vue/language-core/minimatch": "^11.0.8",
+    "**/@typescript-eslint/typescript-estree/minimatch": "^11.0.8"
   }
 }
