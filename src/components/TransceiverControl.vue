@@ -37,6 +37,22 @@ import {
 } from '@/rig/frequencyDrag'
 import FrequencySlider from '@/components/rig/FrequencySlider.vue'
 import FilterIcon from '@/components/rig/FilterIcon.vue'
+import ReceiverControlMenu from '@/components/rig/ReceiverControlMenu.vue'
+import {drawReceiverBadge} from '@/rig/receiverBadge'
+import {
+  availableControls,
+  badgeText,
+  hasLevel,
+  hasSwitch,
+  isActive,
+  levelRatio,
+  NO_RECEIVER_CAPABILITIES,
+  preampChoices,
+  type ReceiverControl,
+  type ReceiverState,
+  snapLevel,
+  toggleCommand,
+} from '@/rig/receiverControls'
 import {filterWidths, formatFilterWidth, normalFilterWidth} from '@/rig/filterWidth'
 import {drawFilterBadge, filterShapeRatio} from '@/rig/filterBadge'
 
@@ -63,7 +79,7 @@ const props = withDefaults(defineProps<{
 
 const canvas = ref<HTMLCanvasElement | null>(null)
 const agentControlStore = useAgentControlStore()
-const {vfoState, transceiverCapabilities} = storeToRefs(agentControlStore)
+const {vfoState, transceiverCapabilities, receiverState} = storeToRefs(agentControlStore)
 /** The frequency of a drag under way: shown in place of the one of the agent, which comes back late. */
 const dragFrequency = ref<number | null>(null)
 const frequency = computed(() => {
@@ -78,6 +94,25 @@ const widths = computed(() => filterWidths(transceiverCapabilities.value?.filter
 const normalWidth = computed(() => normalFilterWidth(transceiverCapabilities.value?.filters ?? [], mode.value))
 const filterWidth = computed(() => vfoState.value?.filterWidth ?? null)
 const filterText = computed(() => filterWidth.value === null ? 'FIL' : formatFilterWidth(filterWidth.value))
+/** Noise reduction, noise blanker and preamplifier: the badges the transceiver offers. */
+const receiverCapabilities = computed(() => transceiverCapabilities.value?.receiver ?? NO_RECEIVER_CAPABILITIES)
+const receiverControls = computed(() => availableControls(receiverCapabilities.value))
+/** A level being set with the slider of a menu: shown in place of the one of the agent, which comes back late. */
+const adjusting = ref<{control: ReceiverControl, value: number} | null>(null)
+const shownReceiverState = computed<ReceiverState>(() => {
+  if (adjusting.value === null) return receiverState.value
+  return {
+    ...receiverState.value,
+    levels: {...receiverState.value.levels, [adjusting.value.control]: adjusting.value.value},
+  }
+})
+/** The last level above 0 of each control, to come back to when it is switched on again by a tap. */
+const lastLevels: Partial<Record<ReceiverControl, number>> = {}
+watch(() => ({...receiverState.value.levels}), (levels) => {
+  for (const [control, value] of Object.entries(levels) as [ReceiverControl, number][]) {
+    if (value > 0) lastLevels[control] = value
+  }
+}, {immediate: true})
 const displayFont = tokens.font.mono
 const layoutParameter: LayoutParameter = {
   rootMargin: 20,
@@ -93,18 +128,19 @@ const layoutParameter: LayoutParameter = {
   modeWidth: 110,
   modeHeight: 26,
   badgeGap: 8,
+  receiverBadgeWidth: 34,
+  receiverBadgeHeight: 22,
 }
 
 let resizeObserver: ResizeObserver | null = null
 let yoga: Yoga | null = null
 
 /** The clickable parts of the display. */
-type DisplayPart = 'mode' | 'frequency' | 'filter'
+type DisplayPart = 'mode' | 'frequency' | 'filter' | ReceiverControl
 /** The clickable parts, as last drawn. */
 let hitBoxes: HitBox<DisplayPart>[] = []
-/** The rectangle of the badge of the filter, as last drawn; null when it is not shown. */
 /** The badges that open a menu, and their rectangles as last drawn: a badge not shown has none. */
-type BadgePart = 'mode' | 'filter'
+type BadgePart = 'mode' | 'filter' | ReceiverControl
 let badges: Partial<Record<BadgePart, Rect>> = {}
 
 interface LayoutParameter {
@@ -121,6 +157,8 @@ interface LayoutParameter {
   modeWidth: number
   modeHeight: number
   badgeGap: number
+  receiverBadgeWidth: number
+  receiverBadgeHeight: number
 }
 
 interface DisplayLayout {
@@ -130,6 +168,8 @@ interface DisplayLayout {
   modeContainerNode: Node
   modeNode: Node
   filterNode: Node
+  /** The badges of the receiver, in the order of receiverControls. */
+  receiverNodes: Node[]
 }
 
 function drawDisplay() {
@@ -186,6 +226,20 @@ function drawDisplay() {
         badges.filter = filterRect
         hitBoxes.push({id: 'filter', ...filterRect})
       }
+      receiverControls.value.forEach((control, index) => {
+        const rect = absoluteRect(displayLayout.receiverNodes[index])
+        drawReceiverBadge(context, rect, {
+          text: badgeText(control, receiverCapabilities.value, shownReceiverState.value),
+          active: isActive(control, receiverCapabilities.value, shownReceiverState.value),
+          ratio: control === 'pre' ? null : levelRatio(control, receiverCapabilities.value, shownReceiverState.value),
+          pressed: pressedBadge.value === control,
+          color: props.highlightColor,
+          activeTextColor: props.highlightTextColor,
+          fontFamily: displayFont,
+        })
+        badges[control] = rect
+        hitBoxes.push({id: control, ...rect})
+      })
     }
   } finally {
     displayLayout.rootNode.freeRecursive()
@@ -236,9 +290,23 @@ function buildDisplayLayout(
   filterNode.setMargin(Edge.Top, parameter.badgeGap)
   modeContainerNode.insertChild(filterNode, 1)
 
+  // Under the filter: noise reduction, noise blanker and preamplifier, side by side
+  const receiverRowNode = yogaEngine.Node.create(config)
+  receiverRowNode.setFlexDirection(FlexDirection.Row)
+  receiverRowNode.setMargin(Edge.Top, parameter.badgeGap)
+  modeContainerNode.insertChild(receiverRowNode, 2)
+  const receiverNodes = receiverControls.value.map((_, index) => {
+    const node = yogaEngine.Node.create(config)
+    node.setWidth(parameter.receiverBadgeWidth)
+    node.setHeight(parameter.receiverBadgeHeight)
+    if (index > 0) node.setMargin(Edge.Left, (parameter.modeWidth - parameter.receiverBadgeWidth * 3) / 2)
+    receiverRowNode.insertChild(node, index)
+    return node
+  })
+
   rootNode.calculateLayout(canvasWidth, canvasHeight, Direction.LTR)
 
-  return {config, rootNode, frequencyNode, modeContainerNode, modeNode, filterNode}
+  return {config, rootNode, frequencyNode, modeContainerNode, modeNode, filterNode, receiverNodes}
 }
 
 function estimateFontHeightForWidth(
@@ -339,6 +407,10 @@ const sliderSpan = computed(() => horizontalSpanForMode(mode.value).span)
 
 function onPointerDown(event: PointerEvent) {
   const part = partAt(event)
+  if (isReceiverControl(part)) {
+    startLongPress(event, part)
+    return
+  }
   if (part !== 'frequency' || drag !== null || vfoState.value === null) return
   if (event.pointerType === 'mouse' && event.button !== 0) return
 
@@ -365,6 +437,9 @@ function onPointerDown(event: PointerEvent) {
 }
 
 function onPointerMove(event: PointerEvent) {
+  if (longPress !== null && event.pointerId === longPress.pointerId && !longPress.fired) {
+    if (Math.hypot(event.clientX - longPress.x, event.clientY - longPress.y) > LONG_PRESS_SLOP) cancelLongPress()
+  }
   if (drag !== null) {
     if (event.pointerId !== drag.pointerId) return
     drag.pointerX = event.clientX
@@ -377,10 +452,89 @@ function onPointerMove(event: PointerEvent) {
 
 function onPointerUp(event: PointerEvent) {
   if (drag !== null && event.pointerId === drag.pointerId) endDrag()
+  if (longPress !== null && event.pointerId === longPress.pointerId) releaseLongPress()
 }
 
 function onPointerCancel(event: PointerEvent) {
   if (drag !== null && event.pointerId === drag.pointerId) endDrag()
+  if (longPress !== null && event.pointerId === longPress.pointerId) {
+    releaseLongPress()
+    longPress = null
+  }
+}
+
+/** A press on a badge of the receiver: a tap switches it, a long press opens its menu. */
+const LONG_PRESS_DELAY = 600
+/** A press that moves farther than this is no longer a tap nor a long press. */
+const LONG_PRESS_SLOP = 10
+
+interface LongPress {
+  part: ReceiverControl
+  pointerId: number
+  x: number
+  y: number
+  timer: ReturnType<typeof setTimeout> | null
+  /** The menu opened: the click that follows the release must not switch the control. */
+  fired: boolean
+  /** The press moved away: neither a tap nor a long press. */
+  cancelled: boolean
+}
+
+let longPress: LongPress | null = null
+/** The badge held long enough to open its menu, drawn lighter as feedback. */
+const pressedBadge = ref<ReceiverControl | null>(null)
+/**
+ * Until when the context menu of the browser is held back: a long touch press fires one, and the menu of the badge,
+ * already open, would take it for a click outside it, and close.
+ */
+let holdContextMenuUntil = 0
+
+function isReceiverControl(part: DisplayPart | null): part is ReceiverControl {
+  return part === 'nr' || part === 'nb' || part === 'pre'
+}
+
+function startLongPress(event: PointerEvent, part: ReceiverControl) {
+  holdContextMenuUntil = Infinity
+  // A right click opens the menu at once
+  if (event.pointerType === 'mouse' && event.button === 2) {
+    longPress = {part, pointerId: event.pointerId, x: event.clientX, y: event.clientY, timer: null, fired: true, cancelled: false}
+    openBadgeMenu(part)
+    return
+  }
+  if (event.pointerType === 'mouse' && event.button !== 0) return
+  const press: LongPress = {
+    part, pointerId: event.pointerId, x: event.clientX, y: event.clientY, timer: null, fired: false, cancelled: false,
+  }
+  press.timer = setTimeout(() => {
+    press.timer = null
+    press.fired = true
+    pressedBadge.value = press.part
+    navigator.vibrate?.(15)
+    openBadgeMenu(press.part)
+  }, LONG_PRESS_DELAY)
+  longPress = press
+}
+
+function cancelLongPress() {
+  if (longPress === null) return
+  if (longPress.timer !== null) clearTimeout(longPress.timer)
+  longPress.timer = null
+  longPress.cancelled = true
+}
+
+/** The release of a press on a badge: the click that follows decides between a tap and the end of a long press. */
+function releaseLongPress() {
+  if (longPress?.timer != null) clearTimeout(longPress.timer)
+  if (longPress) longPress.timer = null
+  pressedBadge.value = null
+  holdContextMenuUntil = performance.now() + 500
+}
+
+function onWindowContextMenu(event: Event) {
+  if (performance.now() < holdContextMenuUntil) {
+    event.preventDefault()
+    event.stopPropagation()
+  }
 }
 
 /**
@@ -433,7 +587,49 @@ const modeChoices = ref<string[]>([])
  */
 function onClick(event: MouseEvent) {
   const part = partAt(event)
+  const press = longPress
+  longPress = null
+  if (isReceiverControl(part)) {
+    if (press !== null && press.part === part && !press.fired && !press.cancelled) toggleReceiverControl(part)
+    return
+  }
   if (part === 'mode' || part === 'filter') openBadgeMenu(part)
+}
+
+function toggleReceiverControl(control: ReceiverControl) {
+  const command = toggleCommand(control, receiverCapabilities.value, receiverState.value, lastLevels)
+  if (command === null) return
+  if (command.kind === 'function') agentControlStore.setReceiverFunction(command.control, command.enabled)
+  else agentControlStore.setReceiverLevel(command.control, command.value)
+}
+
+/** At most one level per interval goes to the agent while the slider moves: the rig is set at each one. */
+const LEVEL_SEND_INTERVAL = 100
+let levelThrottle = createSendThrottle<number>(LEVEL_SEND_INTERVAL)
+
+function onReceiverLevel(control: ReceiverControl, value: number, final: boolean) {
+  const capability = receiverCapabilities.value.levels[control]
+  if (!capability) return
+  const snapped = snapLevel(value, capability)
+  if (final) {
+    levelThrottle.flush()
+    agentControlStore.setReceiverLevel(control, snapped)
+    adjusting.value = null
+    levelThrottle = createSendThrottle<number>(LEVEL_SEND_INTERVAL)
+    return
+  }
+  adjusting.value = {control, value: snapped}
+  const toSend = levelThrottle.offer(snapped, performance.now())
+  if (toSend !== null) agentControlStore.setReceiverLevel(control, toSend)
+}
+
+function onReceiverSwitch(control: ReceiverControl, enabled: boolean) {
+  if (control === 'nr' || control === 'nb') agentControlStore.setReceiverFunction(control, enabled)
+}
+
+function selectPreamp(gain: number) {
+  agentControlStore.setReceiverLevel('pre', gain)
+  openMenu.value = null
 }
 
 function openBadgeMenu(part: BadgePart) {
@@ -446,7 +642,10 @@ function openBadgeMenu(part: BadgePart) {
 }
 
 function onMenuToggle(open: boolean) {
-  if (!open) openMenu.value = null
+  if (open) return
+  openMenu.value = null
+  // A slider left without its release: its last level goes out
+  if (adjusting.value !== null) onReceiverLevel(adjusting.value.control, adjusting.value.value, true)
 }
 
 function selectMode(choice: string) {
@@ -464,7 +663,7 @@ const cursor = computed(() => {
   if (slider.value?.axis === 'vertical') return 'ns-resize'
   if (slider.value?.axis === 'horizontal') return 'ew-resize'
   if (slider.value !== null || hovered.value === 'frequency') return 'move'
-  if (hovered.value === 'mode' || hovered.value === 'filter') return 'pointer'
+  if (hovered.value === 'mode' || hovered.value === 'filter' || isReceiverControl(hovered.value)) return 'pointer'
   return 'default'
 })
 
@@ -481,15 +680,21 @@ onMounted(async () => {
   drawDisplay()
 })
 
+// In the capture of the window, before the click outside of the menus, which listens on the document
+window.addEventListener('contextmenu', onWindowContextMenu, true)
+
 onBeforeUnmount(() => {
   resizeObserver?.disconnect()
   endDrag()
+  if (longPress?.timer != null) clearTimeout(longPress.timer)
+  window.removeEventListener('contextmenu', onWindowContextMenu, true)
 })
 
 watch(props, () => drawDisplay())
 watch(frequency, () => drawDisplay())
 watch(mode, () => drawDisplay())
 watch([filterText, widths], () => drawDisplay())
+watch([receiverControls, shownReceiverState, pressedBadge], () => drawDisplay(), {deep: true})
 </script>
 
 <template>
@@ -519,10 +724,37 @@ watch([filterText, widths], () => drawDisplay())
     :model-value="openMenu !== null"
     :target="menuTarget"
     location="bottom center"
+    :close-on-content-click="false"
     @update:model-value="onMenuToggle"
   >
+    <ReceiverControlMenu
+      v-if="openMenu === 'nr' || openMenu === 'nb'"
+      :control="openMenu"
+      :switchable="hasSwitch(openMenu, receiverCapabilities)"
+      :active="isActive(openMenu, receiverCapabilities, shownReceiverState)"
+      :level="hasLevel(openMenu, receiverCapabilities) ? receiverCapabilities.levels[openMenu] : undefined"
+      :value="shownReceiverState.levels[openMenu]"
+      @switch="(enabled) => openMenu && onReceiverSwitch(openMenu, enabled)"
+      @level="(value, final) => openMenu && onReceiverLevel(openMenu, value, final)"
+    />
     <v-list
-      v-if="openMenu === 'mode'"
+      v-else-if="openMenu === 'pre'"
+      density="compact"
+      class="badge-menu"
+      :selected="[Math.round(shownReceiverState.levels.pre ?? 0)]"
+    >
+      <v-list-subheader>Preamplifier</v-list-subheader>
+      <v-list-item
+        v-for="gain in preampChoices(receiverCapabilities.preampDb)"
+        :key="gain"
+        :value="gain"
+        :title="gain === 0 ? 'Off' : `${gain} dB`"
+        color="primary"
+        @click="selectPreamp(gain)"
+      />
+    </v-list>
+    <v-list
+      v-else-if="openMenu === 'mode'"
       density="compact"
       class="badge-menu"
       :selected="[mode]"

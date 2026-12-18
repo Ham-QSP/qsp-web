@@ -25,6 +25,7 @@ declare module 'vue' {
     LoginButton: typeof import('./components/login/LoginButton.vue')['default']
     PreferencesSettings: typeof import('./components/settings/preferences/PreferencesSettings.vue')['default']
     ProfileSettings: typeof import('./components/settings/profile/ProfileSettings.vue')['default']
+    ReceiverControlMenu: typeof import('./components/rig/ReceiverControlMenu.vue')['default']
     RouterLink: typeof import('vue-router')['RouterLink']
     RouterView: typeof import('vue-router')['RouterView']
     SettingsNavLayout: typeof import('./components/settings/SettingsNavLayout.vue')['default']
