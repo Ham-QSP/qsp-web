@@ -59,7 +59,7 @@
             </div>
           </div>
         </div>
-        <v-card-text>
+        <v-card-text class="overlay-text">
           {{ overlay.text }}
         </v-card-text>
         <div
@@ -86,6 +86,27 @@
               />
             </template>
           </v-select>
+          <div
+            v-else-if="overlay.action === 'audio-error'"
+            class="d-flex justify-center ga-3"
+          >
+            <v-btn
+              class="text-none"
+              variant="outlined"
+              @click="agentConnectionStore.disconnectFromAgent()"
+            >
+              Disconnect
+            </v-btn>
+            <v-btn
+              class="text-none"
+              color="primary"
+              variant="flat"
+              :disabled="!overlay.canContinue"
+              @click="agentConnectionStore.continueWithoutAudio()"
+            >
+              Continue without audio
+            </v-btn>
+          </div>
           <v-btn
             v-else
             :to="settingsPage"
@@ -149,14 +170,14 @@
     agentsOnline: agents.value.length,
     transceiverStatus: resourceStatuses.value?.transceiver ?? null,
     audioStatus: resourceStatuses.value?.audio ?? null,
-    // Task 8 wires the choice of the user to go on without the audio
-    audioErrorDismissed: false,
   }))
 
-  // A connection under way, with no failed step: the radio shows without its bar
+  // A connection under way, with no failed step: the radio shows without its bar. The audio step stays failed once
+  // its error is dismissed, but the user went on: it does not count then
   const connecting = computed(() => {
     const steps = overlay.value?.steps ?? []
-    return steps.length > 0 && steps.every((step) => step.status !== 'failed')
+    const dismissed = agentConnectionState.value.progress.audioErrorDismissed
+    return steps.length > 0 && steps.every((step) => step.status !== 'failed' || (dismissed && step.key === 'audio'))
   })
 
   function stepColor(status: StepStatus): string | undefined {
@@ -180,6 +201,10 @@
   height: 100%
   // The height between the application bar, which Vuetify gives to v-main, and the footer (40 px, AppFooter.vue)
   min-height: calc(100dvh - var(--v-layout-top, 0px) - 40px)
+
+// The text keeps its line breaks
+.overlay-text
+  white-space: pre-line
 
 // The same shape as the list of the agents, in place of it
 .set-up-agent

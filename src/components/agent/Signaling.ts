@@ -33,6 +33,8 @@ export class ConnectionProgress {
   audioFlowing = false;
   /** The agent did not give the capabilities of its transceiver in time after the session opened. */
   transceiverTimedOut = false;
+  /** The user chose to go on without the audio after its error. */
+  audioErrorDismissed = false;
 }
 
 export class AgentConnection {
