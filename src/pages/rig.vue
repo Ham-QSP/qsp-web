@@ -59,7 +59,7 @@
             </div>
           </div>
         </div>
-        <v-card-text>
+        <v-card-text class="overlay-text">
           {{ overlay.text }}
         </v-card-text>
         <div
@@ -86,6 +86,27 @@
               />
             </template>
           </v-select>
+          <div
+            v-else-if="overlay.action === 'audio-error'"
+            class="d-flex justify-center ga-3"
+          >
+            <v-btn
+              class="text-none"
+              variant="outlined"
+              @click="agentConnectionStore.disconnectFromAgent()"
+            >
+              Disconnect
+            </v-btn>
+            <v-btn
+              class="text-none"
+              color="primary"
+              variant="flat"
+              :disabled="!overlay.canContinue"
+              @click="agentConnectionStore.continueWithoutAudio()"
+            >
+              Continue without audio
+            </v-btn>
+          </div>
           <v-btn
             v-else
             :to="settingsPage"
@@ -111,7 +132,7 @@
   import {useAuthentStore} from '@/stores/authent'
   import {useOnlineAgentsStore} from '@/stores/onlineAgents'
   import {useStationsStore} from '@/stores/stations'
-  import {agentSettingsPage, rigOverlay, type StepStatus} from '@/rig/rigOverlay'
+  import {agentSettingsPage, isConnecting, rigOverlay, stepColor} from '@/rig/rigOverlay'
   import {type AgentSessionDetail, ConnectionState} from '@/components/agent/Signaling'
   import {SIGNED_OUT_REDIRECT} from '@/router/access'
 
@@ -119,7 +140,7 @@
 
   const agentConnectionStore = useAgentConnectionStore()
   const {agentConnectionState} = storeToRefs(agentConnectionStore)
-  const {transceiverCapabilities} = storeToRefs(useAgentControlStore())
+  const {transceiverCapabilities, subsystems} = storeToRefs(useAgentControlStore())
   const onlineAgentsStore = useOnlineAgentsStore()
   const {agents} = storeToRefs(onlineAgentsStore)
 
@@ -147,20 +168,14 @@
     ...agentConnectionState.value.progress,
     transceiverReady: transceiverCapabilities.value !== null,
     agentsOnline: agents.value.length,
+    transceiverStatus: subsystems.value.statuses?.transceiver ?? null,
+    audioStatus: subsystems.value.statuses?.audio ?? null,
   }))
 
   // A connection under way, with no failed step: the radio shows without its bar
   const connecting = computed(() => {
-    const steps = overlay.value?.steps ?? []
-    return steps.length > 0 && steps.every((step) => step.status !== 'failed')
+    return isConnecting(overlay.value, agentConnectionState.value.progress.audioErrorDismissed)
   })
-
-  function stepColor(status: StepStatus): string | undefined {
-    if (status === 'done') return 'success'
-    if (status === 'active') return 'primary'
-    if (status === 'failed') return 'error'
-    return undefined
-  }
 
   // Signing out on the page leaves it, as opening it signed out does
   const authentStore = useAuthentStore()
@@ -176,6 +191,10 @@
   height: 100%
   // The height between the application bar, which Vuetify gives to v-main, and the footer (40 px, AppFooter.vue)
   min-height: calc(100dvh - var(--v-layout-top, 0px) - 40px)
+
+// The text keeps its line breaks
+.overlay-text
+  white-space: pre-line
 
 // The same shape as the list of the agents, in place of it
 .set-up-agent
