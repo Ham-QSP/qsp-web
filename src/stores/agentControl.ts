@@ -339,8 +339,11 @@ export const useAgentControlStore = defineStore('agentControl', {
     const receiverState = ref<ReceiverState>(emptyReceiverState())
     /** What the agent says of its resources; null until it does. Kept after the disconnection, for its cause. */
     const resourceStatuses = ref<ResourceStatuses | null>(null)
+    /** The last error of the audio in this connection, kept while the audio is not ready again (the retries of the agent go through other states); null when none. */
+    const audioErrorMessage = ref<string | null>(null)
     return {
       resourceStatuses: resourceStatuses,
+      audioErrorMessage: audioErrorMessage,
       dataChannel: dataChannel,
       vfoState: vfoState,
       transceiverCapabilities: transceiverCapabilities,
@@ -357,6 +360,7 @@ export const useAgentControlStore = defineStore('agentControl', {
       this.transceiverCapabilities = null;
       this.receiverState = emptyReceiverState();
       this.resourceStatuses = null;
+      this.audioErrorMessage = null;
 
       const helloMessage = create(AgentControlMessageSchema, {
         message: {
@@ -407,6 +411,9 @@ export const useAgentControlStore = defineStore('agentControl', {
         const agentMessage = protobufMessage.message.value.agentMessage;
         if (agentMessage.case === "status") {
           this.resourceStatuses = mapResourceStatuses(agentMessage.value.resources, this.resourceStatuses);
+          const audio = this.resourceStatuses.audio
+          if (audio.state === 'error') this.audioErrorMessage = audio.errorMessage
+          else if (audio.state === 'ready') this.audioErrorMessage = null
         }
       }
       else if (protobufMessage.message.case === "transceiver") {

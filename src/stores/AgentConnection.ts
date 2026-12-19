@@ -56,6 +56,7 @@ export const useAgentConnectionStore = defineStore('agentConnection', {
     connectToAgent(agent: AgentSessionDetail) {
       // The statuses of a previous attempt must not show for this one
       this.agentControlStore.resourceStatuses = null;
+      this.agentControlStore.audioErrorMessage = null;
       this.agentConnectionState.agent = agent;
       this.agentConnectionState.progress = new ConnectionProgress();
       this.agentConnectionState.state = ConnectionState.INIT;
@@ -209,6 +210,7 @@ export const useAgentConnectionStore = defineStore('agentConnection', {
       // Reset connection state
       this.agentControlStore.unregisterDataChannel();
       this.agentControlStore.resourceStatuses = null;
+      this.agentControlStore.audioErrorMessage = null;
       this.agentConnectionState.agent = null;
       this.agentConnectionState.progress = new ConnectionProgress();
       this.changeConnectionState(ConnectionState.NOT_CONNECTED);

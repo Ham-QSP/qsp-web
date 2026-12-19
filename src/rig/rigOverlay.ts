@@ -87,7 +87,7 @@ function pickAgent(connection: RigConnection): {text: string, action: RigOverlay
 }
 
 const STEP_TEXTS: Record<ResourceStep, string> = {
-  'transceiver-connecting': 'Connecting to the transceiver…',
+  'transceiver-connecting': 'Connecting to the transceiver (and powering it on)…',
   'transceiver-powering-on': 'Powering the transceiver on…',
   'audio-opening': 'Opening the audio…',
   'audio-waiting-for-transceiver': 'Audio: waiting for the transceiver…',
@@ -128,7 +128,7 @@ export function connectionSteps(connection: RigConnection): ConnectionStep[] {
   const started = CONNECTING.has(connection.state) || failed
   const sessionUp = started && connection.sessionEstablished
   const transceiverFailed = isError(connection.transceiverStatus)
-  // The failure comes from the transceiver: only the steps in error show as failed, the others did not get to run
+  // The failure comes from the transceiver: only it shows as failed, the others did not get to run
   const spared = failed && transceiverFailed
   const resourceStatus = (done: boolean, error: boolean, timedOut: boolean): StepStatus => {
     if (error) return 'failed'
@@ -153,7 +153,7 @@ export function connectionSteps(connection: RigConnection): ConnectionStep[] {
       key: 'audio',
       label: 'Audio',
       icon: 'mdi-volume-high',
-      status: resourceStatus(connection.audioFlowing, isError(connection.audioStatus) && sessionUp, false),
+      status: resourceStatus(connection.audioFlowing, isError(connection.audioStatus) && sessionUp && !spared, false),
     },
     {
       key: 'transceiver',
@@ -190,16 +190,15 @@ export function rigOverlay(connection: RigConnection): RigOverlay | null {
   if (CONNECTING.has(connection.state)) {
     const steps = connectionSteps(connection)
     if (steps.every((step) => step.status === 'done')) return null
-    if (isError(connection.audioStatus)) {
-      if (connection.audioErrorDismissed && connection.transceiverReady) return null
-      if (!connection.audioErrorDismissed) {
-        return {
-          title: 'The audio of the rig could not be opened',
-          text: `${connection.audioStatus?.errorMessage ?? ''}\nYou can still control the rig, without sound.`,
-          steps,
-          action: 'audio-error',
-          canContinue: connection.transceiverReady,
-        }
+    // The user went on without the audio: the agent may try it again (at each power-on), the rig stays usable
+    if (connection.audioErrorDismissed && connection.transceiverReady) return null
+    if (isError(connection.audioStatus) && !connection.audioErrorDismissed) {
+      return {
+        title: 'The audio of the rig could not be opened',
+        text: `${connection.audioStatus?.errorMessage ?? ''}\nYou can still control the rig, without sound.`,
+        steps,
+        action: 'audio-error',
+        canContinue: connection.transceiverReady,
       }
     }
     if (connection.transceiverTimedOut && !connection.transceiverReady) {

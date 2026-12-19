@@ -147,7 +147,7 @@ test('the steps follow the agent statuses', () => {
   })
   assert.deepEqual(statuses(c), ['signaling:done', 'session:done', 'audio:active', 'transceiver:active'])
   const text = rigOverlay(c)?.text ?? ''
-  assert.match(text, /Connecting to the transceiver…/)
+  assert.match(text, /Connecting to the transceiver \(and powering it on\)…/)
   assert.match(text, /Audio: waiting for the transceiver…/)
 })
 
@@ -163,6 +163,15 @@ test('a transceiver error shows only its step as failed', () => {
   assert.equal(overlay?.title, 'The transceiver could not be opened')
   assert.equal(overlay?.text, 'Rig not responding')
   assert.equal(overlay?.action, 'choose-agent')
+})
+
+test('a transceiver error leaves the audio step pending even when the audio failed too', () => {
+  const c = connection('FAILED', {
+    ...established,
+    transceiverStatus: failedResource('Rig not responding'),
+    audioStatus: audioError,
+  })
+  assert.deepEqual(statuses(c), ['signaling:done', 'session:done', 'audio:pending', 'transceiver:failed'])
 })
 
 test('an audio error keeps the overlay with a choice', () => {
@@ -185,6 +194,13 @@ test('a dismissed audio error lets the rig show', () => {
   const dismissed = {...established, audioStatus: audioError, audioErrorDismissed: true}
   assert.equal(rigOverlay(connection('CONNECTED', {...dismissed, transceiverReady: true})), null)
   assert.notEqual(rigOverlay(connection('CONNECTED', dismissed)), null)
+})
+
+test('a dismissed audio error stays dismissed while the agent tries the audio again', () => {
+  const retry = {...established, audioErrorDismissed: true, transceiverReady: true}
+  for (const audioStatus of [inProgress('audio-opening'), {state: 'pending', step: null, errorMessage: ''} as ResourceView]) {
+    assert.equal(rigOverlay(connection('CONNECTED', {...retry, audioStatus})), null)
+  }
 })
 
 test('the order of the transceiver status and of the capabilities does not matter', () => {

@@ -26,7 +26,7 @@ import {useOnlineAgentsStore} from "@/stores/onlineAgents";
 const agentStore = useAgentConnectionStore()
 const {agentConnectionState} = storeToRefs(agentStore)
 const agentControlStore = useAgentControlStore()
-const {transceiverCapabilities, resourceStatuses} = storeToRefs(agentControlStore)
+const {transceiverCapabilities, audioErrorMessage} = storeToRefs(agentControlStore)
 
 const authentStore = useAuthentStore();
 
@@ -76,16 +76,18 @@ const disconnectClick = async () => {
           }}
         </div>
         <v-icon
-          v-if="agentConnectionState.state === ConnectionState.CONNECTED && resourceStatuses?.audio.state === 'error'"
+          v-if="agentConnectionState.state === ConnectionState.CONNECTED && audioErrorMessage !== null"
           icon="mdi-volume-off"
           color="error"
+          role="img"
+          :aria-label="`Audio unavailable: ${audioErrorMessage}`"
           class="ml-2"
         >
           <v-tooltip
             activator="parent"
             location="bottom"
           >
-            {{ resourceStatuses.audio.errorMessage }}
+            Audio unavailable: {{ audioErrorMessage }}
           </v-tooltip>
         </v-icon>
       </v-btn>
