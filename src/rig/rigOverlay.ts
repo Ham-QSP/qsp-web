@@ -93,7 +93,7 @@ const STEP_TEXTS: Record<SubsystemStep, string> = {
   'audio-waiting-for-transceiver': 'Audio: waiting for the transceiver…',
 }
 
-const isError = (subsystem: SubsystemView | null) => subsystem?.state === 'error'
+const isError = (subsystem: SubsystemView | null): subsystem is SubsystemView => subsystem?.state === 'error'
 
 /** One line per subsystem under way, the transceiver then the audio; null when no subsystem tells its step. */
 function progressText(connection: RigConnection): string | null {
@@ -176,7 +176,7 @@ export function rigOverlay(connection: RigConnection): RigOverlay | null {
       return {
         title: 'The transceiver could not be opened',
         ...pickAgent(connection),
-        text: connection.transceiverStatus?.errorMessage ?? '',
+        text: connection.transceiverStatus.errorMessage,
         steps,
       }
     }
@@ -195,7 +195,7 @@ export function rigOverlay(connection: RigConnection): RigOverlay | null {
     if (isError(connection.audioStatus) && !connection.audioErrorDismissed) {
       return {
         title: 'The audio of the rig could not be opened',
-        text: `${connection.audioStatus?.errorMessage ?? ''}\nYou can still control the rig, without sound.`,
+        text: `${connection.audioStatus.errorMessage}\nYou can still control the rig, without sound.`,
         steps,
         action: 'audio-error',
         canContinue: connection.transceiverReady,
@@ -220,4 +220,21 @@ export function rigOverlay(connection: RigConnection): RigOverlay | null {
     }
   }
   return {title: 'No agent connected', ...pickAgent(connection), steps: []}
+}
+
+/**
+ * A connection under way, with no failed step: the radio shows without its bar. The audio step stays failed once its
+ * error is dismissed, but the user went on: it does not count then.
+ */
+export function isConnecting(overlay: RigOverlay | null, audioErrorDismissed: boolean): boolean {
+  const steps = overlay?.steps ?? []
+  return steps.length > 0 && steps.every((step) => step.status !== 'failed' || (audioErrorDismissed && step.key === 'audio'))
+}
+
+/** The color of a step: none while it waits. */
+export function stepColor(status: StepStatus): string | undefined {
+  if (status === 'done') return 'success'
+  if (status === 'active') return 'primary'
+  if (status === 'failed') return 'error'
+  return undefined
 }

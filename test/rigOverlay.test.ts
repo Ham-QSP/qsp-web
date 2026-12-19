@@ -16,7 +16,7 @@
  */
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {agentSettingsPage, connectionSteps, rigOverlay, type SubsystemView, type RigConnection} from '../src/rig/rigOverlay.ts'
+import {agentSettingsPage, connectionSteps, isConnecting, rigOverlay, stepColor, type SubsystemView, type RigConnection} from '../src/rig/rigOverlay.ts'
 
 function connection(state: string, progress: Partial<RigConnection> = {}): RigConnection {
   return {
@@ -210,4 +210,32 @@ test('the order of the transceiver status and of the capabilities does not matte
   const statusFirst = connection('CONNECTED', {...established, audioFlowing: true, transceiverStatus: ready})
   assert.equal(statusFirst.transceiverReady, false)
   assert.equal(statuses(statusFirst)[3], 'transceiver:active')
+})
+
+test('no overlay, or one without steps, is no connection under way', () => {
+  assert.equal(isConnecting(null, false), false)
+  assert.equal(isConnecting(rigOverlay(connection('NOT_CONNECTED')), false), false)
+})
+
+test('a connection with no failed step is under way', () => {
+  assert.equal(isConnecting(rigOverlay(connection('INIT')), false), true)
+  assert.equal(isConnecting(rigOverlay(connection('CONNECTED', established)), false), true)
+})
+
+test('a failed step stops the connection under way', () => {
+  assert.equal(isConnecting(rigOverlay(connection('FAILED', {signaled: true})), false), false)
+  assert.equal(isConnecting(rigOverlay(connection('CONNECTED', {...established, transceiverTimedOut: true})), true), false)
+})
+
+test('the failed audio step does not count once its error is dismissed', () => {
+  const audioFailed = rigOverlay(connection('CONNECTED', {...established, audioStatus: audioError}))
+  assert.equal(isConnecting(audioFailed, false), false)
+  assert.equal(isConnecting(audioFailed, true), true)
+})
+
+test('a step is colored by its status, none while pending', () => {
+  assert.equal(stepColor('done'), 'success')
+  assert.equal(stepColor('active'), 'primary')
+  assert.equal(stepColor('failed'), 'error')
+  assert.equal(stepColor('pending'), undefined)
 })

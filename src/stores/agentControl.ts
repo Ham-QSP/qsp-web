@@ -19,10 +19,6 @@ import {create, fromBinary, toBinary} from "@bufbuild/protobuf";
 import {
   AgentControlMessageSchema,
   Band,
-  AgentSubsystem,
-  SubsystemState,
-  SubsystemStep as ProtoSubsystemStep,
-  type SubsystemStatus,
   TrxAntenna,
   TrxBandMessageSchema,
   TrxFilterMessageSchema,
@@ -44,7 +40,7 @@ import {
 } from "@ham-qsp/proto-files";
 import type {ModeFilters} from "@/rig/filterWidth";
 import type {HamBand} from "@/rig/bands";
-import type {SubsystemStep, SubsystemView} from "@/rig/rigOverlay";
+import {applyAgentMessage, type AgentSubsystems, noSubsystems} from "@/rig/subsystemStatus";
 import {
   type ReceiverCapabilities,
   type ReceiverControl,
@@ -270,48 +266,6 @@ function mapTransceiverCapabilities(capabilities: TrxCapabilitiesMessage): Trans
   }
 }
 
-/** The state of the subsystems of the agent, in plain types. */
-export interface SubsystemStatuses {
-  transceiver: SubsystemView
-  audio: SubsystemView
-}
-
-const subsystemStateByProto: Partial<Record<SubsystemState, SubsystemView['state']>> = {
-  [SubsystemState.PENDING]: 'pending',
-  [SubsystemState.INITIALIZATION]: 'initialization',
-  [SubsystemState.READY]: 'ready',
-  [SubsystemState.ERROR]: 'error',
-}
-
-const subsystemStepByProto: Partial<Record<ProtoSubsystemStep, SubsystemStep>> = {
-  [ProtoSubsystemStep.TRANSCEIVER_CONNECTING]: 'transceiver-connecting',
-  [ProtoSubsystemStep.TRANSCEIVER_POWERING_ON]: 'transceiver-powering-on',
-  [ProtoSubsystemStep.AUDIO_OPENING]: 'audio-opening',
-  [ProtoSubsystemStep.AUDIO_WAITING_FOR_TRANSCEIVER]: 'audio-waiting-for-transceiver',
-}
-
-function mapSubsystemStatus(status: SubsystemStatus): SubsystemView {
-  return {
-    state: subsystemStateByProto[status.state] ?? 'pending',
-    step: subsystemStepByProto[status.step] ?? null,
-    errorMessage: status.errorMessage,
-  }
-}
-
-/** The subsystems an agent reports; one it does not mention stays pending. */
-function mapSubsystemStatuses(subsystems: SubsystemStatus[], previous: SubsystemStatuses | null): SubsystemStatuses {
-  const statuses: SubsystemStatuses = previous ?? {
-    transceiver: {state: 'pending', step: null, errorMessage: ''},
-    audio: {state: 'pending', step: null, errorMessage: ''},
-  }
-  const next = {...statuses}
-  for (const subsystem of subsystems) {
-    if (subsystem.subsystem === AgentSubsystem.TRANSCEIVER) next.transceiver = mapSubsystemStatus(subsystem)
-    else if (subsystem.subsystem === AgentSubsystem.AUDIO) next.audio = mapSubsystemStatus(subsystem)
-  }
-  return next
-}
-
 function uniqueModes(modes: VfoMode[]): VfoMode[] {
   return [...new Set(modes)]
 }
@@ -337,13 +291,9 @@ export const useAgentControlStore = defineStore('agentControl', {
     const transceiverCapabilities = ref<TransceiverCapabilities | null>(null)
     /** Noise reduction, noise blanker and preamplifier, as the agent told them or as they were just set. */
     const receiverState = ref<ReceiverState>(emptyReceiverState())
-    /** What the agent says of its subsystems; null until it does. Kept after the disconnection, for its cause. */
-    const subsystemStatuses = ref<SubsystemStatuses | null>(null)
-    /** The last error of the audio in this connection, kept while the audio is not ready again (the retries of the agent go through other states); null when none. */
-    const audioErrorMessage = ref<string | null>(null)
     return {
-      subsystemStatuses: subsystemStatuses,
-      audioErrorMessage: audioErrorMessage,
+      /** What the agent says of its subsystems, kept after the disconnection for its cause. */
+      subsystems: ref<AgentSubsystems>(noSubsystems()),
       dataChannel: dataChannel,
       vfoState: vfoState,
       transceiverCapabilities: transceiverCapabilities,
@@ -359,8 +309,7 @@ export const useAgentControlStore = defineStore('agentControl', {
       };
       this.transceiverCapabilities = null;
       this.receiverState = emptyReceiverState();
-      this.subsystemStatuses = null;
-      this.audioErrorMessage = null;
+      this.subsystems = noSubsystems();
 
       const helloMessage = create(AgentControlMessageSchema, {
         message: {
@@ -407,16 +356,7 @@ export const useAgentControlStore = defineStore('agentControl', {
       const protobufMessage = fromBinary(AgentControlMessageSchema, bytes);
       console.debug("Agent control protobuf message received:", protobufMessage);
 
-      if (protobufMessage.message.case === "agent") {
-        const agentMessage = protobufMessage.message.value.agentMessage;
-        if (agentMessage.case === "status") {
-          this.subsystemStatuses = mapSubsystemStatuses(agentMessage.value.subsystems, this.subsystemStatuses);
-          const audio = this.subsystemStatuses.audio
-          if (audio.state === 'error') this.audioErrorMessage = audio.errorMessage
-          else if (audio.state === 'ready') this.audioErrorMessage = null
-        }
-      }
-      else if (protobufMessage.message.case === "transceiver") {
+      if (protobufMessage.message.case === "transceiver") {
         const transceiverMessage = protobufMessage.message.value.transceiverMessage;
         if (transceiverMessage.case === "frequencyMessage") {
           this.vfoState.frequency = Number(transceiverMessage.value.frequency);
@@ -446,6 +386,10 @@ export const useAgentControlStore = defineStore('agentControl', {
           console.log("Capabilities: {}", this.transceiverCapabilities);
         }
       }
+      else if (protobufMessage.message.case === "agent") this.subsystems = applyAgentMessage(
+        this.subsystems,
+        protobufMessage.message.value.agentMessage,
+      );
     },
     setFrequency(frequency: number) {
       if (!isDataChannelReady(this.dataChannel, "set frequency")) {

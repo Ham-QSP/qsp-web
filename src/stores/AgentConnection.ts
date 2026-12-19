@@ -21,6 +21,7 @@ import {AgentConnection, ConnectionProgress, type AgentSessionDetail, Connection
 import {QspServerInfo} from "@/components/login/QspServerInfo";
 import {useAgentControlStore} from "@/stores/agentControl";
 import {usePreferencesStore} from "@/stores/preferences";
+import {noSubsystems, removeAllChildren, transceiverFailed, transceiverSilent} from "@/rig/subsystemStatus";
 
 /** How long the agent has, once the session is open, to give the capabilities of its transceiver. */
 export const TRANSCEIVER_ANSWER_TIMEOUT_MS = 15_000;
@@ -55,8 +56,7 @@ export const useAgentConnectionStore = defineStore('agentConnection', {
     },
     connectToAgent(agent: AgentSessionDetail) {
       // The statuses of a previous attempt must not show for this one
-      this.agentControlStore.subsystemStatuses = null;
-      this.agentControlStore.audioErrorMessage = null;
+      this.agentControlStore.subsystems = noSubsystems();
       this.agentConnectionState.agent = agent;
       this.agentConnectionState.progress = new ConnectionProgress();
       this.agentConnectionState.state = ConnectionState.INIT;
@@ -80,9 +80,7 @@ export const useAgentConnectionStore = defineStore('agentConnection', {
         this.agentControlStore.messageReceived(event.data)
           .then(() => {
             // The transceiver cannot be opened: nothing to do on the connection, close it and keep the cause
-            if (this.peerConnection === pc && this.agentControlStore.subsystemStatuses?.transceiver.state === "error") {
-              this.failConnection(pc);
-            }
+            if (this.peerConnection === pc && transceiverFailed(this.agentControlStore.subsystems)) this.failConnection(pc);
           })
           .catch((error) => console.error("Failed to handle an agent control message", error));
       }
@@ -165,8 +163,8 @@ export const useAgentConnectionStore = defineStore('agentConnection', {
     watchTransceiverAnswer(pc: RTCPeerConnection) {
       setTimeout(() => {
         // An agent that sends statuses is trusted to tell its failures; the timeout is for the one that says nothing
-        if (this.peerConnection === pc && this.agentControlStore.transceiverCapabilities === null
-          && this.agentControlStore.subsystemStatuses === null) {
+        if (this.peerConnection === pc
+          && transceiverSilent(this.agentControlStore.transceiverCapabilities, this.agentControlStore.subsystems)) {
           console.warn("The transceiver did not answer within " + TRANSCEIVER_ANSWER_TIMEOUT_MS + " ms");
           this.agentConnectionState.progress.transceiverTimedOut = true;
         }
@@ -176,20 +174,14 @@ export const useAgentConnectionStore = defineStore('agentConnection', {
     continueWithoutAudio() {
       this.agentConnectionState.progress.audioErrorDismissed = true;
     },
-    /** Close the connection after a failure of the agent, keeping the progress and the statuses that tell the cause. */
+    /**
+     * Close the current connection after a failure of the agent, keeping the progress and the statuses that tell the
+     * cause.
+     */
     failConnection(pc: RTCPeerConnection) {
-      if (this.peerConnection !== pc) return;
       pc.close();
-      this.removeAudioElements();
+      removeAllChildren(document.getElementById("remoteTracks"));
       this.changeConnectionState(ConnectionState.FAILED);
-    },
-    removeAudioElements() {
-      const remoteTracks = document.getElementById("remoteTracks");
-      if (remoteTracks) {
-        while (remoteTracks.firstChild) {
-          remoteTracks.removeChild(remoteTracks.firstChild);
-        }
-      }
     },
     changeConnectionState(newState: ConnectionState) {
       this.agentConnectionState.state = newState;
@@ -205,12 +197,11 @@ export const useAgentConnectionStore = defineStore('agentConnection', {
       }
 
       // Remove all audio elements from the DOM
-      this.removeAudioElements();
+      removeAllChildren(document.getElementById("remoteTracks"));
 
       // Reset connection state
       this.agentControlStore.unregisterDataChannel();
-      this.agentControlStore.subsystemStatuses = null;
-      this.agentControlStore.audioErrorMessage = null;
+      this.agentControlStore.subsystems = noSubsystems();
       this.agentConnectionState.agent = null;
       this.agentConnectionState.progress = new ConnectionProgress();
       this.changeConnectionState(ConnectionState.NOT_CONNECTED);

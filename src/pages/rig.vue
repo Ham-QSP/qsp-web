@@ -132,7 +132,7 @@
   import {useAuthentStore} from '@/stores/authent'
   import {useOnlineAgentsStore} from '@/stores/onlineAgents'
   import {useStationsStore} from '@/stores/stations'
-  import {agentSettingsPage, rigOverlay, type StepStatus} from '@/rig/rigOverlay'
+  import {agentSettingsPage, isConnecting, rigOverlay, stepColor} from '@/rig/rigOverlay'
   import {type AgentSessionDetail, ConnectionState} from '@/components/agent/Signaling'
   import {SIGNED_OUT_REDIRECT} from '@/router/access'
 
@@ -140,7 +140,7 @@
 
   const agentConnectionStore = useAgentConnectionStore()
   const {agentConnectionState} = storeToRefs(agentConnectionStore)
-  const {transceiverCapabilities, subsystemStatuses} = storeToRefs(useAgentControlStore())
+  const {transceiverCapabilities, subsystems} = storeToRefs(useAgentControlStore())
   const onlineAgentsStore = useOnlineAgentsStore()
   const {agents} = storeToRefs(onlineAgentsStore)
 
@@ -168,24 +168,14 @@
     ...agentConnectionState.value.progress,
     transceiverReady: transceiverCapabilities.value !== null,
     agentsOnline: agents.value.length,
-    transceiverStatus: subsystemStatuses.value?.transceiver ?? null,
-    audioStatus: subsystemStatuses.value?.audio ?? null,
+    transceiverStatus: subsystems.value.statuses?.transceiver ?? null,
+    audioStatus: subsystems.value.statuses?.audio ?? null,
   }))
 
-  // A connection under way, with no failed step: the radio shows without its bar. The audio step stays failed once
-  // its error is dismissed, but the user went on: it does not count then
+  // A connection under way, with no failed step: the radio shows without its bar
   const connecting = computed(() => {
-    const steps = overlay.value?.steps ?? []
-    const dismissed = agentConnectionState.value.progress.audioErrorDismissed
-    return steps.length > 0 && steps.every((step) => step.status !== 'failed' || (dismissed && step.key === 'audio'))
+    return isConnecting(overlay.value, agentConnectionState.value.progress.audioErrorDismissed)
   })
-
-  function stepColor(status: StepStatus): string | undefined {
-    if (status === 'done') return 'success'
-    if (status === 'active') return 'primary'
-    if (status === 'failed') return 'error'
-    return undefined
-  }
 
   // Signing out on the page leaves it, as opening it signed out does
   const authentStore = useAuthentStore()
