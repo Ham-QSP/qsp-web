@@ -19,6 +19,10 @@ import {create, fromBinary, toBinary} from "@bufbuild/protobuf";
 import {
   AgentControlMessageSchema,
   Band,
+  AgentResource,
+  ResourceState,
+  ResourceStep as ProtoResourceStep,
+  type ResourceStatus,
   TrxAntenna,
   TrxBandMessageSchema,
   TrxFilterMessageSchema,
@@ -40,6 +44,7 @@ import {
 } from "@ham-qsp/proto-files";
 import type {ModeFilters} from "@/rig/filterWidth";
 import type {HamBand} from "@/rig/bands";
+import type {ResourceStep, ResourceView} from "@/rig/rigOverlay";
 import {
   type ReceiverCapabilities,
   type ReceiverControl,
@@ -265,6 +270,48 @@ function mapTransceiverCapabilities(capabilities: TrxCapabilitiesMessage): Trans
   }
 }
 
+/** The state of the resources of the agent, in plain types. */
+export interface ResourceStatuses {
+  transceiver: ResourceView
+  audio: ResourceView
+}
+
+const resourceStateByProto: Partial<Record<ResourceState, ResourceView['state']>> = {
+  [ResourceState.PENDING]: 'pending',
+  [ResourceState.IN_PROGRESS]: 'in-progress',
+  [ResourceState.READY]: 'ready',
+  [ResourceState.ERROR]: 'error',
+}
+
+const resourceStepByProto: Partial<Record<ProtoResourceStep, ResourceStep>> = {
+  [ProtoResourceStep.TRANSCEIVER_CONNECTING]: 'transceiver-connecting',
+  [ProtoResourceStep.TRANSCEIVER_POWERING_ON]: 'transceiver-powering-on',
+  [ProtoResourceStep.AUDIO_OPENING]: 'audio-opening',
+  [ProtoResourceStep.AUDIO_WAITING_FOR_TRANSCEIVER]: 'audio-waiting-for-transceiver',
+}
+
+function mapResourceStatus(status: ResourceStatus): ResourceView {
+  return {
+    state: resourceStateByProto[status.state] ?? 'pending',
+    step: resourceStepByProto[status.step] ?? null,
+    errorMessage: status.errorMessage,
+  }
+}
+
+/** The resources an agent reports; one it does not mention stays pending. */
+function mapResourceStatuses(resources: ResourceStatus[], previous: ResourceStatuses | null): ResourceStatuses {
+  const statuses: ResourceStatuses = previous ?? {
+    transceiver: {state: 'pending', step: null, errorMessage: ''},
+    audio: {state: 'pending', step: null, errorMessage: ''},
+  }
+  const next = {...statuses}
+  for (const resource of resources) {
+    if (resource.resource === AgentResource.TRANSCEIVER) next.transceiver = mapResourceStatus(resource)
+    else if (resource.resource === AgentResource.AUDIO) next.audio = mapResourceStatus(resource)
+  }
+  return next
+}
+
 function uniqueModes(modes: VfoMode[]): VfoMode[] {
   return [...new Set(modes)]
 }
@@ -290,7 +337,10 @@ export const useAgentControlStore = defineStore('agentControl', {
     const transceiverCapabilities = ref<TransceiverCapabilities | null>(null)
     /** Noise reduction, noise blanker and preamplifier, as the agent told them or as they were just set. */
     const receiverState = ref<ReceiverState>(emptyReceiverState())
+    /** What the agent says of its resources; null until it does. Kept after the disconnection, for its cause. */
+    const resourceStatuses = ref<ResourceStatuses | null>(null)
     return {
+      resourceStatuses: resourceStatuses,
       dataChannel: dataChannel,
       vfoState: vfoState,
       transceiverCapabilities: transceiverCapabilities,
@@ -306,6 +356,7 @@ export const useAgentControlStore = defineStore('agentControl', {
       };
       this.transceiverCapabilities = null;
       this.receiverState = emptyReceiverState();
+      this.resourceStatuses = null;
 
       const helloMessage = create(AgentControlMessageSchema, {
         message: {
@@ -315,7 +366,7 @@ export const useAgentControlStore = defineStore('agentControl', {
               case: "hello",
               value: {
                 protocolVersionMajor: 1,
-                protocolVersionMinor: 0,
+                protocolVersionMinor: 1,
               },
             },
           },
@@ -352,7 +403,13 @@ export const useAgentControlStore = defineStore('agentControl', {
       const protobufMessage = fromBinary(AgentControlMessageSchema, bytes);
       console.debug("Agent control protobuf message received:", protobufMessage);
 
-      if (protobufMessage.message.case === "transceiver") {
+      if (protobufMessage.message.case === "agent") {
+        const agentMessage = protobufMessage.message.value.agentMessage;
+        if (agentMessage.case === "status") {
+          this.resourceStatuses = mapResourceStatuses(agentMessage.value.resources, this.resourceStatuses);
+        }
+      }
+      else if (protobufMessage.message.case === "transceiver") {
         const transceiverMessage = protobufMessage.message.value.transceiverMessage;
         if (transceiverMessage.case === "frequencyMessage") {
           this.vfoState.frequency = Number(transceiverMessage.value.frequency);

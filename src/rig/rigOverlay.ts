@@ -15,6 +15,15 @@
     along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+export type ResourceStep = 'transceiver-connecting' | 'transceiver-powering-on' | 'audio-opening' | 'audio-waiting-for-transceiver'
+
+/** What the agent says of one of its resources. */
+export interface ResourceView {
+  state: 'pending' | 'in-progress' | 'ready' | 'error'
+  step: ResourceStep | null
+  errorMessage: string
+}
+
 /** Where the connection to the agent is, from the stores. */
 export interface RigConnection {
   /** A value of `ConnectionState` (components/agent/Signaling.ts), an enum that node --test cannot load. */
@@ -32,6 +41,12 @@ export interface RigConnection {
   transceiverTimedOut: boolean
   /** How many agents of the user are online. */
   agentsOnline: number
+  /** The state of the transceiver as the agent tells it; null when the agent sends no state (earlier version). */
+  transceiverStatus: ResourceView | null
+  /** The state of the audio as the agent tells it; null when the agent sends no state (earlier version). */
+  audioStatus: ResourceView | null
+  /** The user chose to go on without the audio after its error. */
+  audioErrorDismissed: boolean
 }
 
 /** pending: not started (grey); active: under way (animated); done (in color); failed: the connection failed there. */
@@ -54,7 +69,9 @@ export interface RigOverlay {
    * What the user can do: choose an online agent, set an agent up when none is online, or nothing while a
    * connection is under way.
    */
-  action: 'choose-agent' | 'set-up-agent' | null
+  action: 'choose-agent' | 'set-up-agent' | 'audio-error' | null
+  /** With the 'audio-error' action: the rig can be used without the audio. */
+  canContinue: boolean
 }
 
 const CONNECTING: ReadonlySet<string> = new Set(['INIT', 'SIGNALING', 'SESSION_EXCHANGE', 'CONNECTED'])
@@ -63,10 +80,32 @@ const CHOOSE_AN_AGENT = 'Choose an online agent to control its rig.'
 const NO_AGENT_ONLINE = 'None of your agents is online: start the agent next to your rig, or set one up in the settings of your station.'
 
 /** Choose an agent when one is online, otherwise set one up. */
-function pickAgent(connection: RigConnection): {text: string, action: RigOverlay['action']} {
+function pickAgent(connection: RigConnection): {text: string, action: RigOverlay['action'], canContinue: boolean} {
   return connection.agentsOnline > 0
-    ? {text: CHOOSE_AN_AGENT, action: 'choose-agent'}
-    : {text: NO_AGENT_ONLINE, action: 'set-up-agent'}
+    ? {text: CHOOSE_AN_AGENT, action: 'choose-agent', canContinue: false}
+    : {text: NO_AGENT_ONLINE, action: 'set-up-agent', canContinue: false}
+}
+
+const STEP_TEXTS: Record<ResourceStep, string> = {
+  'transceiver-connecting': 'Connecting to the transceiver…',
+  'transceiver-powering-on': 'Powering the transceiver on…',
+  'audio-opening': 'Opening the audio…',
+  'audio-waiting-for-transceiver': 'Audio: waiting for the transceiver…',
+}
+
+const isError = (resource: ResourceView | null) => resource?.state === 'error'
+
+/** One line per resource under way, the transceiver then the audio; null when no resource tells its step. */
+function progressText(connection: RigConnection): string | null {
+  const lines: string[] = []
+  const {transceiverStatus, audioStatus} = connection
+  if (transceiverStatus?.state === 'in-progress' && transceiverStatus.step && !connection.transceiverReady) {
+    lines.push(STEP_TEXTS[transceiverStatus.step])
+  }
+  if (audioStatus?.state === 'in-progress' && audioStatus.step && !connection.audioFlowing) {
+    lines.push(STEP_TEXTS[audioStatus.step])
+  }
+  return lines.length > 0 ? lines.join('\n') : null
 }
 
 /** The settings of the agents: of the station when the user has only one, otherwise the list of the stations. */
@@ -86,34 +125,44 @@ function status(done: boolean, started: boolean, failed: boolean): StepStatus {
  */
 export function connectionSteps(connection: RigConnection): ConnectionStep[] {
   const failed = connection.state === 'FAILED'
-  const under = CONNECTING.has(connection.state) || failed
+  const started = CONNECTING.has(connection.state) || failed
+  const sessionUp = started && connection.sessionEstablished
+  const transceiverFailed = isError(connection.transceiverStatus)
+  // The failure comes from the transceiver: only the steps in error show as failed, the others did not get to run
+  const spared = failed && transceiverFailed
+  const resourceStatus = (done: boolean, error: boolean, timedOut: boolean): StepStatus => {
+    if (error) return 'failed'
+    if (done) return 'done'
+    if (spared) return 'pending'
+    return status(done, sessionUp, failed || timedOut)
+  }
   return [
     {
       key: 'signaling',
       label: 'Signaling',
       icon: 'mdi-server-network',
-      status: status(connection.signaled, under, failed),
+      status: status(connection.signaled, started, failed),
     },
     {
       key: 'session',
       label: 'Session',
       icon: 'mdi-handshake',
-      status: status(connection.sessionEstablished, under && connection.signaled, failed),
+      status: status(connection.sessionEstablished, started && connection.signaled, failed),
     },
     {
       key: 'audio',
       label: 'Audio',
       icon: 'mdi-volume-high',
-      status: status(connection.audioFlowing, under && connection.sessionEstablished, failed),
+      status: resourceStatus(connection.audioFlowing, isError(connection.audioStatus) && sessionUp, false),
     },
     {
       key: 'transceiver',
       label: 'Transceiver',
       icon: 'mdi-radio',
-      status: status(
+      status: resourceStatus(
         connection.transceiverReady,
-        under && connection.sessionEstablished,
-        failed || connection.transceiverTimedOut,
+        transceiverFailed && sessionUp,
+        connection.transceiverTimedOut,
       ),
     },
   ]
@@ -123,6 +172,14 @@ export function connectionSteps(connection: RigConnection): ConnectionStep[] {
 export function rigOverlay(connection: RigConnection): RigOverlay | null {
   if (connection.state === 'FAILED') {
     const steps = connectionSteps(connection)
+    if (isError(connection.transceiverStatus)) {
+      return {
+        title: 'The transceiver could not be opened',
+        ...pickAgent(connection),
+        text: connection.transceiverStatus?.errorMessage ?? '',
+        steps,
+      }
+    }
     return {
       title: 'The connection to the agent failed',
       ...pickAgent(connection),
@@ -133,20 +190,34 @@ export function rigOverlay(connection: RigConnection): RigOverlay | null {
   if (CONNECTING.has(connection.state)) {
     const steps = connectionSteps(connection)
     if (steps.every((step) => step.status === 'done')) return null
+    if (isError(connection.audioStatus)) {
+      if (connection.audioErrorDismissed && connection.transceiverReady) return null
+      if (!connection.audioErrorDismissed) {
+        return {
+          title: 'The audio of the rig could not be opened',
+          text: `${connection.audioStatus?.errorMessage ?? ''}\nYou can still control the rig, without sound.`,
+          steps,
+          action: 'audio-error',
+          canContinue: connection.transceiverReady,
+        }
+      }
+    }
     if (connection.transceiverTimedOut && !connection.transceiverReady) {
       return {
         title: 'The transceiver does not answer',
         text: 'The agent is connected, but not its transceiver: check that the rig is on and linked to the agent, then connect again.',
         steps,
         action: null,
+        canContinue: false,
       }
     }
     const name = connection.agentName
     return {
       title: name ? `Connecting to ${name}…` : 'Connecting…',
-      text: 'The rig shows as soon as the connection to the agent is complete.',
+      text: progressText(connection) ?? 'The rig shows as soon as the connection to the agent is complete.',
       steps,
       action: null,
+      canContinue: false,
     }
   }
   return {title: 'No agent connected', ...pickAgent(connection), steps: []}

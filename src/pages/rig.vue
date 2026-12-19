@@ -119,7 +119,7 @@
 
   const agentConnectionStore = useAgentConnectionStore()
   const {agentConnectionState} = storeToRefs(agentConnectionStore)
-  const {transceiverCapabilities} = storeToRefs(useAgentControlStore())
+  const {transceiverCapabilities, resourceStatuses} = storeToRefs(useAgentControlStore())
   const onlineAgentsStore = useOnlineAgentsStore()
   const {agents} = storeToRefs(onlineAgentsStore)
 
@@ -147,6 +147,10 @@
     ...agentConnectionState.value.progress,
     transceiverReady: transceiverCapabilities.value !== null,
     agentsOnline: agents.value.length,
+    transceiverStatus: resourceStatuses.value?.transceiver ?? null,
+    audioStatus: resourceStatuses.value?.audio ?? null,
+    // Task 8 wires the choice of the user to go on without the audio
+    audioErrorDismissed: false,
   }))
 
   // A connection under way, with no failed step: the radio shows without its bar

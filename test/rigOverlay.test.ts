@@ -16,7 +16,7 @@
  */
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {agentSettingsPage, connectionSteps, rigOverlay, type RigConnection} from '../src/rig/rigOverlay.ts'
+import {agentSettingsPage, connectionSteps, rigOverlay, type ResourceView, type RigConnection} from '../src/rig/rigOverlay.ts'
 
 function connection(state: string, progress: Partial<RigConnection> = {}): RigConnection {
   return {
@@ -28,6 +28,9 @@ function connection(state: string, progress: Partial<RigConnection> = {}): RigCo
     transceiverReady: false,
     transceiverTimedOut: false,
     agentsOnline: 1,
+    transceiverStatus: null,
+    audioStatus: null,
+    audioErrorDismissed: false,
     ...progress,
   }
 }
@@ -129,4 +132,66 @@ test('the agent settings are those of the station when the user has a single one
   assert.equal(agentSettingsPage(['s1']), '/settings/station/s1/agents')
   assert.equal(agentSettingsPage([]), '/settings/station')
   assert.equal(agentSettingsPage(['s1', 's2']), '/settings/station')
+})
+
+const established = {signaled: true, sessionEstablished: true}
+const inProgress = (step: ResourceView['step']): ResourceView => ({state: 'in-progress', step, errorMessage: ''})
+const failedResource = (errorMessage: string): ResourceView => ({state: 'error', step: null, errorMessage})
+const audioError = failedResource('Audio device "USB Audio CODEC" not found.')
+
+test('the steps follow the agent statuses', () => {
+  const c = connection('CONNECTED', {
+    ...established,
+    transceiverStatus: inProgress('transceiver-connecting'),
+    audioStatus: inProgress('audio-waiting-for-transceiver'),
+  })
+  assert.deepEqual(statuses(c), ['signaling:done', 'session:done', 'audio:active', 'transceiver:active'])
+  const text = rigOverlay(c)?.text ?? ''
+  assert.match(text, /Connecting to the transceiver…/)
+  assert.match(text, /Audio: waiting for the transceiver…/)
+})
+
+test('a transceiver error shows only its step as failed', () => {
+  const overlay = rigOverlay(connection('FAILED', {
+    ...established,
+    transceiverStatus: failedResource('Rig not responding'),
+    audioStatus: inProgress('audio-opening'),
+  }))
+  assert.deepEqual(overlay?.steps.map((step) => `${step.key}:${step.status}`), [
+    'signaling:done', 'session:done', 'audio:pending', 'transceiver:failed',
+  ])
+  assert.equal(overlay?.title, 'The transceiver could not be opened')
+  assert.equal(overlay?.text, 'Rig not responding')
+  assert.equal(overlay?.action, 'choose-agent')
+})
+
+test('an audio error keeps the overlay with a choice', () => {
+  const c = connection('CONNECTED', {...established, transceiverReady: true, audioStatus: audioError})
+  assert.deepEqual(statuses(c), ['signaling:done', 'session:done', 'audio:failed', 'transceiver:done'])
+  const overlay = rigOverlay(c)
+  assert.equal(overlay?.title, 'The audio of the rig could not be opened')
+  assert.equal(overlay?.text, 'Audio device "USB Audio CODEC" not found.\nYou can still control the rig, without sound.')
+  assert.equal(overlay?.action, 'audio-error')
+  assert.equal(overlay?.canContinue, true)
+})
+
+test('continue is not offered before the transceiver is ready', () => {
+  const overlay = rigOverlay(connection('CONNECTED', {...established, audioStatus: audioError}))
+  assert.equal(overlay?.action, 'audio-error')
+  assert.equal(overlay?.canContinue, false)
+})
+
+test('a dismissed audio error lets the rig show', () => {
+  const dismissed = {...established, audioStatus: audioError, audioErrorDismissed: true}
+  assert.equal(rigOverlay(connection('CONNECTED', {...dismissed, transceiverReady: true})), null)
+  assert.notEqual(rigOverlay(connection('CONNECTED', dismissed)), null)
+})
+
+test('the order of the transceiver status and of the capabilities does not matter', () => {
+  const ready: ResourceView = {state: 'ready', step: null, errorMessage: ''}
+  const capabilitiesFirst = connection('CONNECTED', {...established, transceiverReady: true, audioFlowing: true, transceiverStatus: inProgress('transceiver-connecting')})
+  assert.equal(rigOverlay(capabilitiesFirst), null)
+  const statusFirst = connection('CONNECTED', {...established, audioFlowing: true, transceiverStatus: ready})
+  assert.equal(statusFirst.transceiverReady, false)
+  assert.equal(statuses(statusFirst)[3], 'transceiver:active')
 })
