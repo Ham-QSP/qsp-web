@@ -19,7 +19,7 @@
     "prebuild-only": "yarn workspace @ham-qsp/qsp-style build"
   },
   "dependencies": {
-    "@ham-qsp/proto-files": "^0.1.10",
+    "@ham-qsp/proto-files": "file:../qsp-proto-files/packages/typescript",
     "@ham-qsp/qsp-style": "0.0.0",
     "@mdi/font": "7.4",
     "axios": "^1.21",
