@@ -19,10 +19,10 @@ import {create, fromBinary, toBinary} from "@bufbuild/protobuf";
 import {
   AgentControlMessageSchema,
   Band,
-  AgentResource,
-  ResourceState,
-  ResourceStep as ProtoResourceStep,
-  type ResourceStatus,
+  AgentSubsystem,
+  SubsystemState,
+  SubsystemStep as ProtoSubsystemStep,
+  type SubsystemStatus,
   TrxAntenna,
   TrxBandMessageSchema,
   TrxFilterMessageSchema,
@@ -44,7 +44,7 @@ import {
 } from "@ham-qsp/proto-files";
 import type {ModeFilters} from "@/rig/filterWidth";
 import type {HamBand} from "@/rig/bands";
-import type {ResourceStep, ResourceView} from "@/rig/rigOverlay";
+import type {SubsystemStep, SubsystemView} from "@/rig/rigOverlay";
 import {
   type ReceiverCapabilities,
   type ReceiverControl,
@@ -270,44 +270,44 @@ function mapTransceiverCapabilities(capabilities: TrxCapabilitiesMessage): Trans
   }
 }
 
-/** The state of the resources of the agent, in plain types. */
-export interface ResourceStatuses {
-  transceiver: ResourceView
-  audio: ResourceView
+/** The state of the subsystems of the agent, in plain types. */
+export interface SubsystemStatuses {
+  transceiver: SubsystemView
+  audio: SubsystemView
 }
 
-const resourceStateByProto: Partial<Record<ResourceState, ResourceView['state']>> = {
-  [ResourceState.PENDING]: 'pending',
-  [ResourceState.IN_PROGRESS]: 'in-progress',
-  [ResourceState.READY]: 'ready',
-  [ResourceState.ERROR]: 'error',
+const subsystemStateByProto: Partial<Record<SubsystemState, SubsystemView['state']>> = {
+  [SubsystemState.PENDING]: 'pending',
+  [SubsystemState.INITIALIZATION]: 'initialization',
+  [SubsystemState.READY]: 'ready',
+  [SubsystemState.ERROR]: 'error',
 }
 
-const resourceStepByProto: Partial<Record<ProtoResourceStep, ResourceStep>> = {
-  [ProtoResourceStep.TRANSCEIVER_CONNECTING]: 'transceiver-connecting',
-  [ProtoResourceStep.TRANSCEIVER_POWERING_ON]: 'transceiver-powering-on',
-  [ProtoResourceStep.AUDIO_OPENING]: 'audio-opening',
-  [ProtoResourceStep.AUDIO_WAITING_FOR_TRANSCEIVER]: 'audio-waiting-for-transceiver',
+const subsystemStepByProto: Partial<Record<ProtoSubsystemStep, SubsystemStep>> = {
+  [ProtoSubsystemStep.TRANSCEIVER_CONNECTING]: 'transceiver-connecting',
+  [ProtoSubsystemStep.TRANSCEIVER_POWERING_ON]: 'transceiver-powering-on',
+  [ProtoSubsystemStep.AUDIO_OPENING]: 'audio-opening',
+  [ProtoSubsystemStep.AUDIO_WAITING_FOR_TRANSCEIVER]: 'audio-waiting-for-transceiver',
 }
 
-function mapResourceStatus(status: ResourceStatus): ResourceView {
+function mapSubsystemStatus(status: SubsystemStatus): SubsystemView {
   return {
-    state: resourceStateByProto[status.state] ?? 'pending',
-    step: resourceStepByProto[status.step] ?? null,
+    state: subsystemStateByProto[status.state] ?? 'pending',
+    step: subsystemStepByProto[status.step] ?? null,
     errorMessage: status.errorMessage,
   }
 }
 
-/** The resources an agent reports; one it does not mention stays pending. */
-function mapResourceStatuses(resources: ResourceStatus[], previous: ResourceStatuses | null): ResourceStatuses {
-  const statuses: ResourceStatuses = previous ?? {
+/** The subsystems an agent reports; one it does not mention stays pending. */
+function mapSubsystemStatuses(subsystems: SubsystemStatus[], previous: SubsystemStatuses | null): SubsystemStatuses {
+  const statuses: SubsystemStatuses = previous ?? {
     transceiver: {state: 'pending', step: null, errorMessage: ''},
     audio: {state: 'pending', step: null, errorMessage: ''},
   }
   const next = {...statuses}
-  for (const resource of resources) {
-    if (resource.resource === AgentResource.TRANSCEIVER) next.transceiver = mapResourceStatus(resource)
-    else if (resource.resource === AgentResource.AUDIO) next.audio = mapResourceStatus(resource)
+  for (const subsystem of subsystems) {
+    if (subsystem.subsystem === AgentSubsystem.TRANSCEIVER) next.transceiver = mapSubsystemStatus(subsystem)
+    else if (subsystem.subsystem === AgentSubsystem.AUDIO) next.audio = mapSubsystemStatus(subsystem)
   }
   return next
 }
@@ -337,12 +337,12 @@ export const useAgentControlStore = defineStore('agentControl', {
     const transceiverCapabilities = ref<TransceiverCapabilities | null>(null)
     /** Noise reduction, noise blanker and preamplifier, as the agent told them or as they were just set. */
     const receiverState = ref<ReceiverState>(emptyReceiverState())
-    /** What the agent says of its resources; null until it does. Kept after the disconnection, for its cause. */
-    const resourceStatuses = ref<ResourceStatuses | null>(null)
+    /** What the agent says of its subsystems; null until it does. Kept after the disconnection, for its cause. */
+    const subsystemStatuses = ref<SubsystemStatuses | null>(null)
     /** The last error of the audio in this connection, kept while the audio is not ready again (the retries of the agent go through other states); null when none. */
     const audioErrorMessage = ref<string | null>(null)
     return {
-      resourceStatuses: resourceStatuses,
+      subsystemStatuses: subsystemStatuses,
       audioErrorMessage: audioErrorMessage,
       dataChannel: dataChannel,
       vfoState: vfoState,
@@ -359,7 +359,7 @@ export const useAgentControlStore = defineStore('agentControl', {
       };
       this.transceiverCapabilities = null;
       this.receiverState = emptyReceiverState();
-      this.resourceStatuses = null;
+      this.subsystemStatuses = null;
       this.audioErrorMessage = null;
 
       const helloMessage = create(AgentControlMessageSchema, {
@@ -410,8 +410,8 @@ export const useAgentControlStore = defineStore('agentControl', {
       if (protobufMessage.message.case === "agent") {
         const agentMessage = protobufMessage.message.value.agentMessage;
         if (agentMessage.case === "status") {
-          this.resourceStatuses = mapResourceStatuses(agentMessage.value.resources, this.resourceStatuses);
-          const audio = this.resourceStatuses.audio
+          this.subsystemStatuses = mapSubsystemStatuses(agentMessage.value.subsystems, this.subsystemStatuses);
+          const audio = this.subsystemStatuses.audio
           if (audio.state === 'error') this.audioErrorMessage = audio.errorMessage
           else if (audio.state === 'ready') this.audioErrorMessage = null
         }

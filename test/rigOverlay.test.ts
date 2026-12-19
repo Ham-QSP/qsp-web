@@ -16,7 +16,7 @@
  */
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {agentSettingsPage, connectionSteps, rigOverlay, type ResourceView, type RigConnection} from '../src/rig/rigOverlay.ts'
+import {agentSettingsPage, connectionSteps, rigOverlay, type SubsystemView, type RigConnection} from '../src/rig/rigOverlay.ts'
 
 function connection(state: string, progress: Partial<RigConnection> = {}): RigConnection {
   return {
@@ -135,15 +135,15 @@ test('the agent settings are those of the station when the user has a single one
 })
 
 const established = {signaled: true, sessionEstablished: true}
-const inProgress = (step: ResourceView['step']): ResourceView => ({state: 'in-progress', step, errorMessage: ''})
-const failedResource = (errorMessage: string): ResourceView => ({state: 'error', step: null, errorMessage})
+const initializing = (step: SubsystemView['step']): SubsystemView => ({state: 'initialization', step, errorMessage: ''})
+const failedResource = (errorMessage: string): SubsystemView => ({state: 'error', step: null, errorMessage})
 const audioError = failedResource('Audio device "USB Audio CODEC" not found.')
 
 test('the steps follow the agent statuses', () => {
   const c = connection('CONNECTED', {
     ...established,
-    transceiverStatus: inProgress('transceiver-connecting'),
-    audioStatus: inProgress('audio-waiting-for-transceiver'),
+    transceiverStatus: initializing('transceiver-connecting'),
+    audioStatus: initializing('audio-waiting-for-transceiver'),
   })
   assert.deepEqual(statuses(c), ['signaling:done', 'session:done', 'audio:active', 'transceiver:active'])
   const text = rigOverlay(c)?.text ?? ''
@@ -155,7 +155,7 @@ test('a transceiver error shows only its step as failed', () => {
   const overlay = rigOverlay(connection('FAILED', {
     ...established,
     transceiverStatus: failedResource('Rig not responding'),
-    audioStatus: inProgress('audio-opening'),
+    audioStatus: initializing('audio-opening'),
   }))
   assert.deepEqual(overlay?.steps.map((step) => `${step.key}:${step.status}`), [
     'signaling:done', 'session:done', 'audio:pending', 'transceiver:failed',
@@ -198,14 +198,14 @@ test('a dismissed audio error lets the rig show', () => {
 
 test('a dismissed audio error stays dismissed while the agent tries the audio again', () => {
   const retry = {...established, audioErrorDismissed: true, transceiverReady: true}
-  for (const audioStatus of [inProgress('audio-opening'), {state: 'pending', step: null, errorMessage: ''} as ResourceView]) {
+  for (const audioStatus of [initializing('audio-opening'), {state: 'pending', step: null, errorMessage: ''} as SubsystemView]) {
     assert.equal(rigOverlay(connection('CONNECTED', {...retry, audioStatus})), null)
   }
 })
 
 test('the order of the transceiver status and of the capabilities does not matter', () => {
-  const ready: ResourceView = {state: 'ready', step: null, errorMessage: ''}
-  const capabilitiesFirst = connection('CONNECTED', {...established, transceiverReady: true, audioFlowing: true, transceiverStatus: inProgress('transceiver-connecting')})
+  const ready: SubsystemView = {state: 'ready', step: null, errorMessage: ''}
+  const capabilitiesFirst = connection('CONNECTED', {...established, transceiverReady: true, audioFlowing: true, transceiverStatus: initializing('transceiver-connecting')})
   assert.equal(rigOverlay(capabilitiesFirst), null)
   const statusFirst = connection('CONNECTED', {...established, audioFlowing: true, transceiverStatus: ready})
   assert.equal(statusFirst.transceiverReady, false)

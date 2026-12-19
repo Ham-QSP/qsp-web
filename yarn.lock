@@ -259,7 +259,7 @@
     levn "^0.4.1"
 
 "@ham-qsp/proto-files@file:../qsp-proto-files/packages/typescript":
-  version "0.1.11"
+  version "0.2.0"
   dependencies:
     "@bufbuild/protobuf" "^2.2.3"
 

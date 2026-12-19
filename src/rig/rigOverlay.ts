@@ -15,12 +15,12 @@
     along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-export type ResourceStep = 'transceiver-connecting' | 'transceiver-powering-on' | 'audio-opening' | 'audio-waiting-for-transceiver'
+export type SubsystemStep = 'transceiver-connecting' | 'transceiver-powering-on' | 'audio-opening' | 'audio-waiting-for-transceiver'
 
-/** What the agent says of one of its resources. */
-export interface ResourceView {
-  state: 'pending' | 'in-progress' | 'ready' | 'error'
-  step: ResourceStep | null
+/** What the agent says of one of its subsystems. */
+export interface SubsystemView {
+  state: 'pending' | 'initialization' | 'ready' | 'error'
+  step: SubsystemStep | null
   errorMessage: string
 }
 
@@ -42,9 +42,9 @@ export interface RigConnection {
   /** How many agents of the user are online. */
   agentsOnline: number
   /** The state of the transceiver as the agent tells it; null when the agent sends no state (earlier version). */
-  transceiverStatus: ResourceView | null
+  transceiverStatus: SubsystemView | null
   /** The state of the audio as the agent tells it; null when the agent sends no state (earlier version). */
-  audioStatus: ResourceView | null
+  audioStatus: SubsystemView | null
   /** The user chose to go on without the audio after its error. */
   audioErrorDismissed: boolean
 }
@@ -86,23 +86,23 @@ function pickAgent(connection: RigConnection): {text: string, action: RigOverlay
     : {text: NO_AGENT_ONLINE, action: 'set-up-agent', canContinue: false}
 }
 
-const STEP_TEXTS: Record<ResourceStep, string> = {
+const STEP_TEXTS: Record<SubsystemStep, string> = {
   'transceiver-connecting': 'Connecting to the transceiver (and powering it on)…',
   'transceiver-powering-on': 'Powering the transceiver on…',
   'audio-opening': 'Opening the audio…',
   'audio-waiting-for-transceiver': 'Audio: waiting for the transceiver…',
 }
 
-const isError = (resource: ResourceView | null) => resource?.state === 'error'
+const isError = (subsystem: SubsystemView | null) => subsystem?.state === 'error'
 
-/** One line per resource under way, the transceiver then the audio; null when no resource tells its step. */
+/** One line per subsystem under way, the transceiver then the audio; null when no subsystem tells its step. */
 function progressText(connection: RigConnection): string | null {
   const lines: string[] = []
   const {transceiverStatus, audioStatus} = connection
-  if (transceiverStatus?.state === 'in-progress' && transceiverStatus.step && !connection.transceiverReady) {
+  if (transceiverStatus?.state === 'initialization' && transceiverStatus.step && !connection.transceiverReady) {
     lines.push(STEP_TEXTS[transceiverStatus.step])
   }
-  if (audioStatus?.state === 'in-progress' && audioStatus.step && !connection.audioFlowing) {
+  if (audioStatus?.state === 'initialization' && audioStatus.step && !connection.audioFlowing) {
     lines.push(STEP_TEXTS[audioStatus.step])
   }
   return lines.length > 0 ? lines.join('\n') : null

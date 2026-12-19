@@ -55,7 +55,7 @@ export const useAgentConnectionStore = defineStore('agentConnection', {
     },
     connectToAgent(agent: AgentSessionDetail) {
       // The statuses of a previous attempt must not show for this one
-      this.agentControlStore.resourceStatuses = null;
+      this.agentControlStore.subsystemStatuses = null;
       this.agentControlStore.audioErrorMessage = null;
       this.agentConnectionState.agent = agent;
       this.agentConnectionState.progress = new ConnectionProgress();
@@ -80,7 +80,7 @@ export const useAgentConnectionStore = defineStore('agentConnection', {
         this.agentControlStore.messageReceived(event.data)
           .then(() => {
             // The transceiver cannot be opened: nothing to do on the connection, close it and keep the cause
-            if (this.peerConnection === pc && this.agentControlStore.resourceStatuses?.transceiver.state === "error") {
+            if (this.peerConnection === pc && this.agentControlStore.subsystemStatuses?.transceiver.state === "error") {
               this.failConnection(pc);
             }
           })
@@ -166,7 +166,7 @@ export const useAgentConnectionStore = defineStore('agentConnection', {
       setTimeout(() => {
         // An agent that sends statuses is trusted to tell its failures; the timeout is for the one that says nothing
         if (this.peerConnection === pc && this.agentControlStore.transceiverCapabilities === null
-          && this.agentControlStore.resourceStatuses === null) {
+          && this.agentControlStore.subsystemStatuses === null) {
           console.warn("The transceiver did not answer within " + TRANSCEIVER_ANSWER_TIMEOUT_MS + " ms");
           this.agentConnectionState.progress.transceiverTimedOut = true;
         }
@@ -209,7 +209,7 @@ export const useAgentConnectionStore = defineStore('agentConnection', {
 
       // Reset connection state
       this.agentControlStore.unregisterDataChannel();
-      this.agentControlStore.resourceStatuses = null;
+      this.agentControlStore.subsystemStatuses = null;
       this.agentControlStore.audioErrorMessage = null;
       this.agentConnectionState.agent = null;
       this.agentConnectionState.progress = new ConnectionProgress();
