@@ -344,7 +344,7 @@ export const useAgentControlStore = defineStore('agentControl', {
         else if (transceiverMessage.case === "filterMessage") {
           this.vfoState.filterWidth = transceiverMessage.value.widthHz;
         }
-        else if (transceiverMessage.case === "trxCapabilitiesMessage") {
+        else if (transceiverMessage.case === "rigCapabilitiesMessage") {
           this.transceiverCapabilities = mapTransceiverCapabilities(transceiverMessage.value);
           console.log("Capabilities: {}", this.transceiverCapabilities);
         }
@@ -512,7 +512,7 @@ export const useAgentControlStore = defineStore('agentControl', {
           case: "transceiver",
           value: {
             transceiverMessage: {
-              case: "trxVfoMessage",
+              case: "rigVfoMessage",
               value: trxVfoOperation,
             },
           },
