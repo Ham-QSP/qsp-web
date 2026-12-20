@@ -19,24 +19,24 @@ import {create, fromBinary, toBinary} from "@bufbuild/protobuf";
 import {
   AgentControlMessageSchema,
   Band,
-  TrxAntenna,
-  TrxBandMessageSchema,
-  TrxFilterMessageSchema,
-  TrxFunction,
-  TrxFunctionMessageSchema,
-  TrxLevel,
-  TrxLevelMessageSchema,
-  TrxFrequencyMessageSchema,
-  TrxModeMessageSchema,
-  TrxVfoFlag,
-  TrxVfoOperation,
-  TrxVfoOperationMessageSchema,
-  TrxVfoMode,
-  type TrxCapabilitiesMessage,
+  RigAntenna,
+  RigBandMessageSchema,
+  RigFilterMessageSchema,
+  RigFunction,
+  RigFunctionMessageSchema,
+  RigLevel,
+  RigLevelMessageSchema,
+  RigFrequencyMessageSchema,
+  RigModeMessageSchema,
+  RigVfoFlag,
+  RigVfoOperation,
+  RigVfoOperationMessageSchema,
+  RigVfoMode,
+  type RigCapabilitiesMessage,
   type RigFrequencyRangeMessage,
-  type TrxModeFilters,
-  type TrxLevelCapability,
-  type TrxFunctionCapability,
+  type RigModeFilters,
+  type RigLevelCapability,
+  type RigFunctionCapability,
 } from "@ham-qsp/proto-files";
 import type {ModeFilters} from "@/rig/filterWidth";
 import type {HamBand} from "@/rig/bands";
@@ -97,8 +97,8 @@ export interface TransceiverFrequencyRange {
   lowerFrequencyHz: bigint
   upperFrequencyHz: bigint
   modes: VfoMode[]
-  vfo: TrxVfoFlag[]
-  antenna: TrxAntenna[]
+  vfo: RigVfoFlag[]
+  antenna: RigAntenna[]
   label?: string
 }
 
@@ -114,33 +114,33 @@ export interface TransceiverCapabilities {
   receiver: ReceiverCapabilities
 }
 
-const receiverControlByTrxLevel: Partial<Record<TrxLevel, ReceiverControl>> = {
-  [TrxLevel.NOISE_REDUCTION]: 'nr',
-  [TrxLevel.NOISE_BLANKER]: 'nb',
-  [TrxLevel.PREAMP]: 'pre',
+const receiverControlByRigLevel: Partial<Record<RigLevel, ReceiverControl>> = {
+  [RigLevel.NOISE_REDUCTION]: 'nr',
+  [RigLevel.NOISE_BLANKER]: 'nb',
+  [RigLevel.PREAMP]: 'pre',
 }
-const trxLevelByReceiverControl: Record<ReceiverControl, TrxLevel> = {
-  nr: TrxLevel.NOISE_REDUCTION,
-  nb: TrxLevel.NOISE_BLANKER,
-  pre: TrxLevel.PREAMP,
+const trxLevelByReceiverControl: Record<ReceiverControl, RigLevel> = {
+  nr: RigLevel.NOISE_REDUCTION,
+  nb: RigLevel.NOISE_BLANKER,
+  pre: RigLevel.PREAMP,
 }
-const receiverFunctionByTrxFunction: Partial<Record<TrxFunction, ReceiverFunction>> = {
-  [TrxFunction.NOISE_REDUCTION]: 'nr',
-  [TrxFunction.NOISE_BLANKER]: 'nb',
+const receiverFunctionByRigFunction: Partial<Record<RigFunction, ReceiverFunction>> = {
+  [RigFunction.NOISE_REDUCTION]: 'nr',
+  [RigFunction.NOISE_BLANKER]: 'nb',
 }
-const trxFunctionByReceiverFunction: Record<ReceiverFunction, TrxFunction> = {
-  nr: TrxFunction.NOISE_REDUCTION,
-  nb: TrxFunction.NOISE_BLANKER,
+const trxFunctionByReceiverFunction: Record<ReceiverFunction, RigFunction> = {
+  nr: RigFunction.NOISE_REDUCTION,
+  nb: RigFunction.NOISE_BLANKER,
 }
 
 function mapReceiverCapabilities(
-  levels: TrxLevelCapability[],
-  functions: TrxFunctionCapability[],
+  levels: RigLevelCapability[],
+  functions: RigFunctionCapability[],
   preampDb: number[],
 ): ReceiverCapabilities {
   const receiver: ReceiverCapabilities = {levels: {}, functions: {}, preampDb: [...preampDb]}
   for (const level of levels) {
-    const control = receiverControlByTrxLevel[level.level]
+    const control = receiverControlByRigLevel[level.level]
     if (control) {
       receiver.levels[control] = {
         readable: level.readable, settable: level.settable, min: level.min, max: level.max, step: level.step,
@@ -148,7 +148,7 @@ function mapReceiverCapabilities(
     }
   }
   for (const capability of functions) {
-    const control = receiverFunctionByTrxFunction[capability.function]
+    const control = receiverFunctionByRigFunction[capability.function]
     if (control) receiver.functions[control] = {readable: capability.readable, settable: capability.settable}
   }
   return receiver
@@ -158,78 +158,78 @@ function emptyReceiverState(): ReceiverState {
   return {levels: {}, functions: {}}
 }
 
-const vfoModeByTrxMode: Partial<Record<TrxVfoMode, VfoMode>> = {
-  [TrxVfoMode.AM]: VfoMode.AM,
-  [TrxVfoMode.CW]: VfoMode.CW,
-  [TrxVfoMode.USB]: VfoMode.USB,
-  [TrxVfoMode.LSB]: VfoMode.LSB,
-  [TrxVfoMode.RTTY]: VfoMode.RTTY,
-  [TrxVfoMode.FM]: VfoMode.FM,
-  [TrxVfoMode.WFM]: VfoMode.WFM,
-  [TrxVfoMode.CWR]: VfoMode.CWR,
-  [TrxVfoMode.RTTYR]: VfoMode.RTTYR,
-  [TrxVfoMode.AMS]: VfoMode.AMS,
-  [TrxVfoMode.PKTLSB]: VfoMode.PKTLSB,
-  [TrxVfoMode.PKTUSB]: VfoMode.PKTUSB,
-  [TrxVfoMode.PKTFM]: VfoMode.PKTFM,
-  [TrxVfoMode.ECSSUSB]: VfoMode.ECSSUSB,
-  [TrxVfoMode.EXSSLSB]: VfoMode.EXSSLSB,
-  [TrxVfoMode.FAX]: VfoMode.FAX,
-  [TrxVfoMode.SAM]: VfoMode.SAM,
-  [TrxVfoMode.DSB]: VfoMode.DSB,
-  [TrxVfoMode.FMN]: VfoMode.FMN,
-  [TrxVfoMode.PKTAM]: VfoMode.PKTAM,
-  [TrxVfoMode.P25]: VfoMode.P25,
-  [TrxVfoMode.DSTAR]: VfoMode.DSTAR,
-  [TrxVfoMode.DPMR]: VfoMode.DPMR,
-  [TrxVfoMode.NXDNVN]: VfoMode.NXDNVN,
-  [TrxVfoMode.NXDN_N]: VfoMode.NXDN_N,
-  [TrxVfoMode.DCR]: VfoMode.DCR,
-  [TrxVfoMode.AMN]: VfoMode.AMN,
-  [TrxVfoMode.PSK]: VfoMode.PSK,
-  [TrxVfoMode.PSKR]: VfoMode.PSKR,
-  [TrxVfoMode.DD]: VfoMode.DD,
-  [TrxVfoMode.C4FM]: VfoMode.C4FM,
-  [TrxVfoMode.PKTFMN]: VfoMode.PKTFMN,
-  [TrxVfoMode.SPEC]: VfoMode.SPEC,
-  [TrxVfoMode.CWN]: VfoMode.CWN,
+const vfoModeByRigMode: Partial<Record<RigVfoMode, VfoMode>> = {
+  [RigVfoMode.AM]: VfoMode.AM,
+  [RigVfoMode.CW]: VfoMode.CW,
+  [RigVfoMode.USB]: VfoMode.USB,
+  [RigVfoMode.LSB]: VfoMode.LSB,
+  [RigVfoMode.RTTY]: VfoMode.RTTY,
+  [RigVfoMode.FM]: VfoMode.FM,
+  [RigVfoMode.WFM]: VfoMode.WFM,
+  [RigVfoMode.CWR]: VfoMode.CWR,
+  [RigVfoMode.RTTYR]: VfoMode.RTTYR,
+  [RigVfoMode.AMS]: VfoMode.AMS,
+  [RigVfoMode.PKTLSB]: VfoMode.PKTLSB,
+  [RigVfoMode.PKTUSB]: VfoMode.PKTUSB,
+  [RigVfoMode.PKTFM]: VfoMode.PKTFM,
+  [RigVfoMode.ECSSUSB]: VfoMode.ECSSUSB,
+  [RigVfoMode.EXSSLSB]: VfoMode.EXSSLSB,
+  [RigVfoMode.FAX]: VfoMode.FAX,
+  [RigVfoMode.SAM]: VfoMode.SAM,
+  [RigVfoMode.DSB]: VfoMode.DSB,
+  [RigVfoMode.FMN]: VfoMode.FMN,
+  [RigVfoMode.PKTAM]: VfoMode.PKTAM,
+  [RigVfoMode.P25]: VfoMode.P25,
+  [RigVfoMode.DSTAR]: VfoMode.DSTAR,
+  [RigVfoMode.DPMR]: VfoMode.DPMR,
+  [RigVfoMode.NXDNVN]: VfoMode.NXDNVN,
+  [RigVfoMode.NXDN_N]: VfoMode.NXDN_N,
+  [RigVfoMode.DCR]: VfoMode.DCR,
+  [RigVfoMode.AMN]: VfoMode.AMN,
+  [RigVfoMode.PSK]: VfoMode.PSK,
+  [RigVfoMode.PSKR]: VfoMode.PSKR,
+  [RigVfoMode.DD]: VfoMode.DD,
+  [RigVfoMode.C4FM]: VfoMode.C4FM,
+  [RigVfoMode.PKTFMN]: VfoMode.PKTFMN,
+  [RigVfoMode.SPEC]: VfoMode.SPEC,
+  [RigVfoMode.CWN]: VfoMode.CWN,
 }
 
-const trxModeByVfoMode: Record<VfoMode, TrxVfoMode> = {
-  [VfoMode.AM]: TrxVfoMode.AM,
-  [VfoMode.CW]: TrxVfoMode.CW,
-  [VfoMode.USB]: TrxVfoMode.USB,
-  [VfoMode.LSB]: TrxVfoMode.LSB,
-  [VfoMode.RTTY]: TrxVfoMode.RTTY,
-  [VfoMode.FM]: TrxVfoMode.FM,
-  [VfoMode.WFM]: TrxVfoMode.WFM,
-  [VfoMode.CWR]: TrxVfoMode.CWR,
-  [VfoMode.RTTYR]: TrxVfoMode.RTTYR,
-  [VfoMode.AMS]: TrxVfoMode.AMS,
-  [VfoMode.PKTLSB]: TrxVfoMode.PKTLSB,
-  [VfoMode.PKTUSB]: TrxVfoMode.PKTUSB,
-  [VfoMode.PKTFM]: TrxVfoMode.PKTFM,
-  [VfoMode.ECSSUSB]: TrxVfoMode.ECSSUSB,
-  [VfoMode.EXSSLSB]: TrxVfoMode.EXSSLSB,
-  [VfoMode.FAX]: TrxVfoMode.FAX,
-  [VfoMode.SAM]: TrxVfoMode.SAM,
-  [VfoMode.DSB]: TrxVfoMode.DSB,
-  [VfoMode.FMN]: TrxVfoMode.FMN,
-  [VfoMode.PKTAM]: TrxVfoMode.PKTAM,
-  [VfoMode.P25]: TrxVfoMode.P25,
-  [VfoMode.DSTAR]: TrxVfoMode.DSTAR,
-  [VfoMode.DPMR]: TrxVfoMode.DPMR,
-  [VfoMode.NXDNVN]: TrxVfoMode.NXDNVN,
-  [VfoMode.NXDN_N]: TrxVfoMode.NXDN_N,
-  [VfoMode.DCR]: TrxVfoMode.DCR,
-  [VfoMode.AMN]: TrxVfoMode.AMN,
-  [VfoMode.PSK]: TrxVfoMode.PSK,
-  [VfoMode.PSKR]: TrxVfoMode.PSKR,
-  [VfoMode.DD]: TrxVfoMode.DD,
-  [VfoMode.C4FM]: TrxVfoMode.C4FM,
-  [VfoMode.PKTFMN]: TrxVfoMode.PKTFMN,
-  [VfoMode.SPEC]: TrxVfoMode.SPEC,
-  [VfoMode.CWN]: TrxVfoMode.CWN,
+const trxModeByVfoMode: Record<VfoMode, RigVfoMode> = {
+  [VfoMode.AM]: RigVfoMode.AM,
+  [VfoMode.CW]: RigVfoMode.CW,
+  [VfoMode.USB]: RigVfoMode.USB,
+  [VfoMode.LSB]: RigVfoMode.LSB,
+  [VfoMode.RTTY]: RigVfoMode.RTTY,
+  [VfoMode.FM]: RigVfoMode.FM,
+  [VfoMode.WFM]: RigVfoMode.WFM,
+  [VfoMode.CWR]: RigVfoMode.CWR,
+  [VfoMode.RTTYR]: RigVfoMode.RTTYR,
+  [VfoMode.AMS]: RigVfoMode.AMS,
+  [VfoMode.PKTLSB]: RigVfoMode.PKTLSB,
+  [VfoMode.PKTUSB]: RigVfoMode.PKTUSB,
+  [VfoMode.PKTFM]: RigVfoMode.PKTFM,
+  [VfoMode.ECSSUSB]: RigVfoMode.ECSSUSB,
+  [VfoMode.EXSSLSB]: RigVfoMode.EXSSLSB,
+  [VfoMode.FAX]: RigVfoMode.FAX,
+  [VfoMode.SAM]: RigVfoMode.SAM,
+  [VfoMode.DSB]: RigVfoMode.DSB,
+  [VfoMode.FMN]: RigVfoMode.FMN,
+  [VfoMode.PKTAM]: RigVfoMode.PKTAM,
+  [VfoMode.P25]: RigVfoMode.P25,
+  [VfoMode.DSTAR]: RigVfoMode.DSTAR,
+  [VfoMode.DPMR]: RigVfoMode.DPMR,
+  [VfoMode.NXDNVN]: RigVfoMode.NXDNVN,
+  [VfoMode.NXDN_N]: RigVfoMode.NXDN_N,
+  [VfoMode.DCR]: RigVfoMode.DCR,
+  [VfoMode.AMN]: RigVfoMode.AMN,
+  [VfoMode.PSK]: RigVfoMode.PSK,
+  [VfoMode.PSKR]: RigVfoMode.PSKR,
+  [VfoMode.DD]: RigVfoMode.DD,
+  [VfoMode.C4FM]: RigVfoMode.C4FM,
+  [VfoMode.PKTFMN]: RigVfoMode.PKTFMN,
+  [VfoMode.SPEC]: RigVfoMode.SPEC,
+  [VfoMode.CWN]: RigVfoMode.CWN,
 }
 
 function mapFrequencyRange(range: RigFrequencyRangeMessage): TransceiverFrequencyRange {
@@ -238,7 +238,7 @@ function mapFrequencyRange(range: RigFrequencyRangeMessage): TransceiverFrequenc
     lowerFrequencyHz: range.lowerFrequencyHz,
     upperFrequencyHz: range.upperFrequencyHz,
     modes: range.modes
-      .map(mode => vfoModeByTrxMode[mode])
+      .map(mode => vfoModeByRigMode[mode])
       .filter((mode): mode is VfoMode => mode !== undefined),
     vfo: [...range.vfo],
     antenna: [...range.antenna],
@@ -246,13 +246,13 @@ function mapFrequencyRange(range: RigFrequencyRangeMessage): TransceiverFrequenc
   }
 }
 
-function mapModeFilters(filters: TrxModeFilters): ModeFilters | null {
-  const mode = vfoModeByTrxMode[filters.mode]
+function mapModeFilters(filters: RigModeFilters): ModeFilters | null {
+  const mode = vfoModeByRigMode[filters.mode]
   if (mode === undefined) return null
   return {mode, normalWidthHz: filters.normalWidthHz, widthsHz: [...filters.widthsHz]}
 }
 
-function mapTransceiverCapabilities(capabilities: TrxCapabilitiesMessage): TransceiverCapabilities {
+function mapTransceiverCapabilities(capabilities: RigCapabilitiesMessage): TransceiverCapabilities {
   return {
     rigModel: capabilities.rigModel,
     modelName: capabilities.modelName,
@@ -362,7 +362,7 @@ export const useAgentControlStore = defineStore('agentControl', {
           this.vfoState.frequency = Number(transceiverMessage.value.frequency);
         }
         else if (transceiverMessage.case === "modeMessage") {
-          const mode = vfoModeByTrxMode[transceiverMessage.value.mode];
+          const mode = vfoModeByRigMode[transceiverMessage.value.mode];
           if (mode === undefined) {
             console.warn("Unsupported transceiver mode received:", transceiverMessage.value.mode);
             return;
@@ -371,11 +371,11 @@ export const useAgentControlStore = defineStore('agentControl', {
           this.vfoState.mode = mode;
         }
         else if (transceiverMessage.case === "levelMessage") {
-          const control = receiverControlByTrxLevel[transceiverMessage.value.level];
+          const control = receiverControlByRigLevel[transceiverMessage.value.level];
           if (control) this.receiverState.levels[control] = transceiverMessage.value.value;
         }
         else if (transceiverMessage.case === "functionMessage") {
-          const control = receiverFunctionByTrxFunction[transceiverMessage.value.function];
+          const control = receiverFunctionByRigFunction[transceiverMessage.value.function];
           if (control) this.receiverState.functions[control] = transceiverMessage.value.enabled;
         }
         else if (transceiverMessage.case === "filterMessage") {
@@ -396,7 +396,7 @@ export const useAgentControlStore = defineStore('agentControl', {
         return;
       }
 
-      const trxFrequency = create(TrxFrequencyMessageSchema, {
+      const trxFrequency = create(RigFrequencyMessageSchema, {
         vfoId: 0,
         frequency: BigInt(frequency),
       });
@@ -420,7 +420,7 @@ export const useAgentControlStore = defineStore('agentControl', {
         return;
       }
 
-      const trxMode = create(TrxModeMessageSchema, {
+      const trxMode = create(RigModeMessageSchema, {
         vfoId: 0,
         mode: trxModeByVfoMode[mode],
       });
@@ -454,7 +454,7 @@ export const useAgentControlStore = defineStore('agentControl', {
           value: {
             transceiverMessage: {
               case: "filterMessage",
-              value: create(TrxFilterMessageSchema, {vfoId: 0, widthHz: width}),
+              value: create(RigFilterMessageSchema, {vfoId: 0, widthHz: width}),
             },
           },
         },
@@ -477,7 +477,7 @@ export const useAgentControlStore = defineStore('agentControl', {
           value: {
             transceiverMessage: {
               case: "levelMessage",
-              value: create(TrxLevelMessageSchema, {vfoId: 0, level: trxLevelByReceiverControl[control], value}),
+              value: create(RigLevelMessageSchema, {vfoId: 0, level: trxLevelByReceiverControl[control], value}),
             },
           },
         },
@@ -497,7 +497,7 @@ export const useAgentControlStore = defineStore('agentControl', {
           value: {
             transceiverMessage: {
               case: "functionMessage",
-              value: create(TrxFunctionMessageSchema, {
+              value: create(RigFunctionMessageSchema, {
                 vfoId: 0, function: trxFunctionByReceiverFunction[control], enabled,
               }),
             },
@@ -520,7 +520,7 @@ export const useAgentControlStore = defineStore('agentControl', {
           value: {
             transceiverMessage: {
               case: "bandMessage",
-              value: create(TrxBandMessageSchema, {vfoId: 0, band: band.code as Band}),
+              value: create(RigBandMessageSchema, {vfoId: 0, band: band.code as Band}),
             },
           },
         },
@@ -529,17 +529,17 @@ export const useAgentControlStore = defineStore('agentControl', {
       this.dataChannel.send(toBinary(AgentControlMessageSchema, bandMessage));
     },
     bandUp() {
-      this.sendVfoOperation(TrxVfoOperation.BAND_UP)
+      this.sendVfoOperation(RigVfoOperation.BAND_UP)
     },
     bandDown() {
-      this.sendVfoOperation(TrxVfoOperation.BAND_DOWN)
+      this.sendVfoOperation(RigVfoOperation.BAND_DOWN)
     },
-    sendVfoOperation(operation: TrxVfoOperation) {
+    sendVfoOperation(operation: RigVfoOperation) {
       if (!isDataChannelReady(this.dataChannel, "change band")) {
         return;
       }
 
-      const trxVfoOperation = create(TrxVfoOperationMessageSchema, {
+      const trxVfoOperation = create(RigVfoOperationMessageSchema, {
         vfoId: 0,
         operation,
       });
