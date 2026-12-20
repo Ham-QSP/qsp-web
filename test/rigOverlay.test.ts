@@ -16,7 +16,7 @@
  */
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {agentSettingsPage, connectionSteps, rigOverlay, type RigConnection} from '../src/rig/rigOverlay.ts'
+import {agentSettingsPage, connectionSteps, isConnecting, rigOverlay, stepColor, type SubsystemView, type RigConnection} from '../src/rig/rigOverlay.ts'
 
 function connection(state: string, progress: Partial<RigConnection> = {}): RigConnection {
   return {
@@ -28,6 +28,9 @@ function connection(state: string, progress: Partial<RigConnection> = {}): RigCo
     transceiverReady: false,
     transceiverTimedOut: false,
     agentsOnline: 1,
+    transceiverStatus: null,
+    audioStatus: null,
+    audioErrorDismissed: false,
     ...progress,
   }
 }
@@ -129,4 +132,110 @@ test('the agent settings are those of the station when the user has a single one
   assert.equal(agentSettingsPage(['s1']), '/settings/station/s1/agents')
   assert.equal(agentSettingsPage([]), '/settings/station')
   assert.equal(agentSettingsPage(['s1', 's2']), '/settings/station')
+})
+
+const established = {signaled: true, sessionEstablished: true}
+const initializing = (step: SubsystemView['step']): SubsystemView => ({state: 'initialization', step, errorMessage: ''})
+const failedResource = (errorMessage: string): SubsystemView => ({state: 'error', step: null, errorMessage})
+const audioError = failedResource('Audio device "USB Audio CODEC" not found.')
+
+test('the steps follow the agent statuses', () => {
+  const c = connection('CONNECTED', {
+    ...established,
+    transceiverStatus: initializing('transceiver-connecting'),
+    audioStatus: initializing('audio-waiting-for-transceiver'),
+  })
+  assert.deepEqual(statuses(c), ['signaling:done', 'session:done', 'audio:active', 'transceiver:active'])
+  const text = rigOverlay(c)?.text ?? ''
+  assert.match(text, /Connecting to the transceiver \(and powering it on\)…/)
+  assert.match(text, /Audio: waiting for the transceiver…/)
+})
+
+test('a transceiver error shows only its step as failed', () => {
+  const overlay = rigOverlay(connection('FAILED', {
+    ...established,
+    transceiverStatus: failedResource('Rig not responding'),
+    audioStatus: initializing('audio-opening'),
+  }))
+  assert.deepEqual(overlay?.steps.map((step) => `${step.key}:${step.status}`), [
+    'signaling:done', 'session:done', 'audio:pending', 'transceiver:failed',
+  ])
+  assert.equal(overlay?.title, 'The transceiver could not be opened')
+  assert.equal(overlay?.text, 'Rig not responding')
+  assert.equal(overlay?.action, 'choose-agent')
+})
+
+test('a transceiver error leaves the audio step pending even when the audio failed too', () => {
+  const c = connection('FAILED', {
+    ...established,
+    transceiverStatus: failedResource('Rig not responding'),
+    audioStatus: audioError,
+  })
+  assert.deepEqual(statuses(c), ['signaling:done', 'session:done', 'audio:pending', 'transceiver:failed'])
+})
+
+test('an audio error keeps the overlay with a choice', () => {
+  const c = connection('CONNECTED', {...established, transceiverReady: true, audioStatus: audioError})
+  assert.deepEqual(statuses(c), ['signaling:done', 'session:done', 'audio:failed', 'transceiver:done'])
+  const overlay = rigOverlay(c)
+  assert.equal(overlay?.title, 'The audio of the rig could not be opened')
+  assert.equal(overlay?.text, 'Audio device "USB Audio CODEC" not found.\nYou can still control the rig, without sound.')
+  assert.equal(overlay?.action, 'audio-error')
+  assert.equal(overlay?.canContinue, true)
+})
+
+test('continue is not offered before the transceiver is ready', () => {
+  const overlay = rigOverlay(connection('CONNECTED', {...established, audioStatus: audioError}))
+  assert.equal(overlay?.action, 'audio-error')
+  assert.equal(overlay?.canContinue, false)
+})
+
+test('a dismissed audio error lets the rig show', () => {
+  const dismissed = {...established, audioStatus: audioError, audioErrorDismissed: true}
+  assert.equal(rigOverlay(connection('CONNECTED', {...dismissed, transceiverReady: true})), null)
+  assert.notEqual(rigOverlay(connection('CONNECTED', dismissed)), null)
+})
+
+test('a dismissed audio error stays dismissed while the agent tries the audio again', () => {
+  const retry = {...established, audioErrorDismissed: true, transceiverReady: true}
+  for (const audioStatus of [initializing('audio-opening'), {state: 'pending', step: null, errorMessage: ''} as SubsystemView]) {
+    assert.equal(rigOverlay(connection('CONNECTED', {...retry, audioStatus})), null)
+  }
+})
+
+test('the order of the transceiver status and of the capabilities does not matter', () => {
+  const ready: SubsystemView = {state: 'ready', step: null, errorMessage: ''}
+  const capabilitiesFirst = connection('CONNECTED', {...established, transceiverReady: true, audioFlowing: true, transceiverStatus: initializing('transceiver-connecting')})
+  assert.equal(rigOverlay(capabilitiesFirst), null)
+  const statusFirst = connection('CONNECTED', {...established, audioFlowing: true, transceiverStatus: ready})
+  assert.equal(statusFirst.transceiverReady, false)
+  assert.equal(statuses(statusFirst)[3], 'transceiver:active')
+})
+
+test('no overlay, or one without steps, is no connection under way', () => {
+  assert.equal(isConnecting(null, false), false)
+  assert.equal(isConnecting(rigOverlay(connection('NOT_CONNECTED')), false), false)
+})
+
+test('a connection with no failed step is under way', () => {
+  assert.equal(isConnecting(rigOverlay(connection('INIT')), false), true)
+  assert.equal(isConnecting(rigOverlay(connection('CONNECTED', established)), false), true)
+})
+
+test('a failed step stops the connection under way', () => {
+  assert.equal(isConnecting(rigOverlay(connection('FAILED', {signaled: true})), false), false)
+  assert.equal(isConnecting(rigOverlay(connection('CONNECTED', {...established, transceiverTimedOut: true})), true), false)
+})
+
+test('the failed audio step does not count once its error is dismissed', () => {
+  const audioFailed = rigOverlay(connection('CONNECTED', {...established, audioStatus: audioError}))
+  assert.equal(isConnecting(audioFailed, false), false)
+  assert.equal(isConnecting(audioFailed, true), true)
+})
+
+test('a step is colored by its status, none while pending', () => {
+  assert.equal(stepColor('done'), 'success')
+  assert.equal(stepColor('active'), 'primary')
+  assert.equal(stepColor('failed'), 'error')
+  assert.equal(stepColor('pending'), undefined)
 })

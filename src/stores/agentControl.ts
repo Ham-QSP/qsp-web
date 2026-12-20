@@ -40,6 +40,7 @@ import {
 } from "@ham-qsp/proto-files";
 import type {ModeFilters} from "@/rig/filterWidth";
 import type {HamBand} from "@/rig/bands";
+import {applyAgentMessage, type AgentSubsystems, noSubsystems} from "@/rig/subsystemStatus";
 import {
   type ReceiverCapabilities,
   type ReceiverControl,
@@ -291,6 +292,8 @@ export const useAgentControlStore = defineStore('agentControl', {
     /** Noise reduction, noise blanker and preamplifier, as the agent told them or as they were just set. */
     const receiverState = ref<ReceiverState>(emptyReceiverState())
     return {
+      /** What the agent says of its subsystems, kept after the disconnection for its cause. */
+      subsystems: ref<AgentSubsystems>(noSubsystems()),
       dataChannel: dataChannel,
       vfoState: vfoState,
       transceiverCapabilities: transceiverCapabilities,
@@ -306,6 +309,7 @@ export const useAgentControlStore = defineStore('agentControl', {
       };
       this.transceiverCapabilities = null;
       this.receiverState = emptyReceiverState();
+      this.subsystems = noSubsystems();
 
       const helloMessage = create(AgentControlMessageSchema, {
         message: {
@@ -315,7 +319,7 @@ export const useAgentControlStore = defineStore('agentControl', {
               case: "hello",
               value: {
                 protocolVersionMajor: 1,
-                protocolVersionMinor: 0,
+                protocolVersionMinor: 1,
               },
             },
           },
@@ -382,6 +386,10 @@ export const useAgentControlStore = defineStore('agentControl', {
           console.log("Capabilities: {}", this.transceiverCapabilities);
         }
       }
+      else if (protobufMessage.message.case === "agent") this.subsystems = applyAgentMessage(
+        this.subsystems,
+        protobufMessage.message.value.agentMessage,
+      );
     },
     setFrequency(frequency: number) {
       if (!isDataChannelReady(this.dataChannel, "set frequency")) {

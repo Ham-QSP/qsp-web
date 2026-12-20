@@ -22,6 +22,7 @@ import {useAgentConnectionStore} from "@/stores/AgentConnection";
 import {useAuthentStore} from "@/stores/authent";
 import {useAgentControlStore} from "@/stores/agentControl";
 import {useOnlineAgentsStore} from "@/stores/onlineAgents";
+import {audioUnavailableLabel} from "@/rig/subsystemStatus";
 
 const agentStore = useAgentConnectionStore()
 const {agentConnectionState} = storeToRefs(agentStore)
@@ -75,6 +76,21 @@ const disconnectClick = async () => {
             (agentConnectionState.state === ConnectionState.NOT_CONNECTED || agentConnectionState.agent === null) ? 'Not Connected' : agentConnectionState.agent.name
           }}
         </div>
+        <v-icon
+          v-if="audioUnavailableLabel(agentConnectionState.state, agentControlStore.subsystems) !== null"
+          icon="mdi-volume-off"
+          color="error"
+          role="img"
+          :aria-label="audioUnavailableLabel(agentConnectionState.state, agentControlStore.subsystems)"
+          class="ml-2"
+        >
+          <v-tooltip
+            activator="parent"
+            location="bottom"
+          >
+            {{ audioUnavailableLabel(agentConnectionState.state, agentControlStore.subsystems) }}
+          </v-tooltip>
+        </v-icon>
       </v-btn>
     </template>
 
