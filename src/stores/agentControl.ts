@@ -22,9 +22,7 @@ import {
   RigAntenna,
   RigBandMessageSchema,
   RigFilterMessageSchema,
-  RigFunction,
   RigFunctionMessageSchema,
-  RigLevel,
   RigLevelMessageSchema,
   RigFrequencyMessageSchema,
   RigModeMessageSchema,
@@ -35,8 +33,6 @@ import {
   type RigCapabilitiesMessage,
   type RigFrequencyRangeMessage,
   type RigModeFilters,
-  type RigLevelCapability,
-  type RigFunctionCapability,
 } from "@ham-qsp/proto-files";
 import type {ModeFilters} from "@/rig/filterWidth";
 import type {HamBand} from "@/rig/bands";
@@ -47,6 +43,13 @@ import {
   type ReceiverFunction,
   type ReceiverState,
 } from "@/rig/receiverControls";
+import {
+  functionOfReceiverFunction,
+  levelOfReceiverControl,
+  mapReceiverCapabilities,
+  receiverControlOfLevel,
+  receiverFunctionOfFunction,
+} from "@/rig/receiverProto";
 
 export enum VfoMode {
   AM = "AM",
@@ -110,48 +113,8 @@ export interface TransceiverCapabilities {
   txFrequencyRanges: TransceiverFrequencyRange[]
   /** The receive filter widths of each mode; a mode that is not listed has no choice of filter. */
   filters: ModeFilters[]
-  /** Noise reduction, noise blanker and preamplifier. */
+  /** Noise reduction, noise blanker, preamplifier, attenuator, RF gain and squelch. */
   receiver: ReceiverCapabilities
-}
-
-const receiverControlByRigLevel: Partial<Record<RigLevel, ReceiverControl>> = {
-  [RigLevel.NOISE_REDUCTION]: 'nr',
-  [RigLevel.NOISE_BLANKER]: 'nb',
-  [RigLevel.PREAMP]: 'pre',
-}
-const trxLevelByReceiverControl: Record<ReceiverControl, RigLevel> = {
-  nr: RigLevel.NOISE_REDUCTION,
-  nb: RigLevel.NOISE_BLANKER,
-  pre: RigLevel.PREAMP,
-}
-const receiverFunctionByRigFunction: Partial<Record<RigFunction, ReceiverFunction>> = {
-  [RigFunction.NOISE_REDUCTION]: 'nr',
-  [RigFunction.NOISE_BLANKER]: 'nb',
-}
-const trxFunctionByReceiverFunction: Record<ReceiverFunction, RigFunction> = {
-  nr: RigFunction.NOISE_REDUCTION,
-  nb: RigFunction.NOISE_BLANKER,
-}
-
-function mapReceiverCapabilities(
-  levels: RigLevelCapability[],
-  functions: RigFunctionCapability[],
-  preampDb: number[],
-): ReceiverCapabilities {
-  const receiver: ReceiverCapabilities = {levels: {}, functions: {}, preampDb: [...preampDb]}
-  for (const level of levels) {
-    const control = receiverControlByRigLevel[level.level]
-    if (control) {
-      receiver.levels[control] = {
-        readable: level.readable, settable: level.settable, min: level.min, max: level.max, step: level.step,
-      }
-    }
-  }
-  for (const capability of functions) {
-    const control = receiverFunctionByRigFunction[capability.function]
-    if (control) receiver.functions[control] = {readable: capability.readable, settable: capability.settable}
-  }
-  return receiver
 }
 
 function emptyReceiverState(): ReceiverState {
@@ -262,7 +225,7 @@ function mapTransceiverCapabilities(capabilities: RigCapabilitiesMessage): Trans
     filters: capabilities.filters
       .map(mapModeFilters)
       .filter((filters): filters is ModeFilters => filters !== null),
-    receiver: mapReceiverCapabilities(capabilities.levels, capabilities.functions, capabilities.preampDb),
+    receiver: mapReceiverCapabilities(capabilities),
   }
 }
 
@@ -371,11 +334,11 @@ export const useAgentControlStore = defineStore('agentControl', {
           this.vfoState.mode = mode;
         }
         else if (transceiverMessage.case === "levelMessage") {
-          const control = receiverControlByRigLevel[transceiverMessage.value.level];
+          const control = receiverControlOfLevel(transceiverMessage.value.level);
           if (control) this.receiverState.levels[control] = transceiverMessage.value.value;
         }
         else if (transceiverMessage.case === "functionMessage") {
-          const control = receiverFunctionByRigFunction[transceiverMessage.value.function];
+          const control = receiverFunctionOfFunction(transceiverMessage.value.function);
           if (control) this.receiverState.functions[control] = transceiverMessage.value.enabled;
         }
         else if (transceiverMessage.case === "filterMessage") {
@@ -477,7 +440,7 @@ export const useAgentControlStore = defineStore('agentControl', {
           value: {
             transceiverMessage: {
               case: "levelMessage",
-              value: create(RigLevelMessageSchema, {vfoId: 0, level: trxLevelByReceiverControl[control], value}),
+              value: create(RigLevelMessageSchema, {vfoId: 0, level: levelOfReceiverControl(control), value}),
             },
           },
         },
@@ -498,7 +461,7 @@ export const useAgentControlStore = defineStore('agentControl', {
             transceiverMessage: {
               case: "functionMessage",
               value: create(RigFunctionMessageSchema, {
-                vfoId: 0, function: trxFunctionByReceiverFunction[control], enabled,
+                vfoId: 0, function: functionOfReceiverFunction(control), enabled,
               }),
             },
           },
