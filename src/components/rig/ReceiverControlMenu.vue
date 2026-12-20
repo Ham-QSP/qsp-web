@@ -15,7 +15,7 @@
     along with this program.  If not, see <https://www.gnu.org/licenses/>.
 -->
 
-<!-- The settings of noise reduction or noise blanker: switched on or off, and their level. -->
+<!-- The settings of noise reduction, noise blanker, RF gain or squelch: switched on or off when the rig has a switch, and their level. -->
 <template>
   <v-card
     min-width="240"

@@ -24,6 +24,7 @@ import {
   isActive,
   levelRatio,
   NO_RECEIVER_CAPABILITIES,
+  rememberedLevel,
   dbChoices,
   RECEIVER_CONTROLS,
   type ReceiverCapabilities,
@@ -154,4 +155,12 @@ test('a tap on the squelch: open, or back to the last level', () => {
 
 test('no level bar on the preamplifier and the attenuator', () => {
   assert.deepEqual(RECEIVER_CONTROLS.filter(showsLevelBar), ['nr', 'nb', 'rf', 'sql'])
+})
+
+test('a level worth coming back to: above 0, and for the RF gain below full', () => {
+  assert.equal(rememberedLevel('nr', full, 0.5), true)
+  assert.equal(rememberedLevel('nr', full, 0), false)
+  assert.equal(rememberedLevel('rf', full, 0.4), true)
+  assert.equal(rememberedLevel('rf', full, 1), false)
+  assert.equal(rememberedLevel('rf', full, 0), false)
 })

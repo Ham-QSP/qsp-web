@@ -143,6 +143,13 @@ export function snapLevel(value: number, capability: LevelCapability): number {
   return Math.min(capability.max, Number((capability.min + steps * capability.step).toFixed(6)))
 }
 
+/** A level a tap can come back to: above 0, and for the RF gain below full (full gain is where a tap goes). */
+export function rememberedLevel(control: ReceiverControl, capabilities: ReceiverCapabilities, value: number): boolean {
+  if (value <= 0) return false
+  if (control === 'rf') return value < (capabilities.levels.rf?.max ?? 1)
+  return true
+}
+
 /** What a tap on a badge sends. */
 export type ReceiverCommand =
   | {kind: 'function', control: ReceiverFunction, enabled: boolean}
