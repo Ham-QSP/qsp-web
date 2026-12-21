@@ -58,6 +58,24 @@ export function canManageStation(station: Station | null): boolean {
   return station?.role === 'OWNER'
 }
 
+/** A station of the user: one they own. A station the server gives no role for does not count. */
+export function hasOwnStation(stations: readonly Station[]): boolean {
+  return stations.some((station) => station.role === 'OWNER')
+}
+
+const MAX_QRZ_LENGTH = 20
+const QRZ_FORMAT = /^[A-Z0-9_]+$/
+
+/** The main QRZ the server accepts: capital letters, digits and underscores, up to 20 characters. */
+export function isValidQrz(value: string): boolean {
+  return value.length >= 1 && value.length <= MAX_QRZ_LENGTH && QRZ_FORMAT.test(value)
+}
+
+/** The main QRZ proposed for a user: their name in capitals, with the characters the server refuses replaced. */
+export function defaultQrz(username: string): string {
+  return username.toUpperCase().replace(/[^A-Z0-9_]/g, '_').slice(0, MAX_QRZ_LENGTH)
+}
+
 export function stationErrorText(error: unknown): string {
   const response = (error as { response?: { status?: number, data?: { message?: string, detail?: string } } }).response
   if (response?.status === 403) return 'You are not allowed to access this station'

@@ -61,6 +61,12 @@ export const useStationsStore = defineStore('stations', {
         .post<Station>(this.agentConnectionStore.signalingUrl("/station"), request)
         .then((response) => response.data);
     },
+    // The user takes a station of their own: it is created, or they become its owner when it exists.
+    async takeOwnStation(request: StationUpdate): Promise<Station> {
+      return this.axiosStore.axios
+        .post<Station>(this.agentConnectionStore.signalingUrl("/station/@me"), request)
+        .then((response) => response.data);
+    },
     async updateStation(id: string, request: StationUpdate): Promise<Station> {
       return this.axiosStore.axios
         .put<Station>(this.agentConnectionStore.signalingUrl(`/station/${id}`), request)

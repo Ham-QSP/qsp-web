@@ -1,0 +1,46 @@
+/*
+    Copyright (C) 2026 Florian MAZEN
+
+    This program is free software: you can redistribute it and/or modify
+    it under the terms of the GNU Affero General Public License as
+    published by the Free Software Foundation, either version 3 of the
+    License, or (at your option) any later version.
+
+    This program is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU Affero General Public License for more details.
+
+    You should have received a copy of the GNU Affero General Public License
+    along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+import {test} from 'node:test'
+import assert from 'node:assert/strict'
+import {defaultQrz, hasOwnStation, isValidQrz, type Station} from '../src/components/settings/station/Station.ts'
+
+function station(role: Station['role'], id = role): Station {
+  return {id, mainQRZ: 'F4XYZ', description: '', role}
+}
+
+test('a user has a station of their own only when they own one', () => {
+  assert.equal(hasOwnStation([]), false)
+  assert.equal(hasOwnStation([station('MEMBER')]), false)
+  assert.equal(hasOwnStation([station('MEMBER', 'a'), station('OWNER', 'b')]), true)
+})
+
+test('a station the server gives no role for is not one of their own', () => {
+  assert.equal(hasOwnStation([{id: 'a', mainQRZ: 'F4XYZ', description: ''} as Station]), false)
+})
+
+test('an indicative is capital letters, digits and underscores, 1 to 20 characters', () => {
+  for (const valid of ['F4XYZ', 'F4XYZ_2', 'A', 'A'.repeat(20)]) assert.equal(isValidQrz(valid), true, valid)
+  for (const invalid of ['', 'f4xyz', 'F4-XYZ', 'F4 XYZ', 'F4/P', 'A'.repeat(21)]) assert.equal(isValidQrz(invalid), false, invalid)
+})
+
+test('the indicative proposed for a user is their name, valid', () => {
+  assert.equal(defaultQrz('f4xyz'), 'F4XYZ')
+  assert.equal(defaultQrz('jean-luc.dupont'), 'JEAN_LUC_DUPONT')
+  assert.equal(defaultQrz('a'.repeat(30)), 'A'.repeat(20))
+  assert.equal(defaultQrz(''), '')
+  assert.equal(isValidQrz(defaultQrz('jean-luc.dupont')), true)
+})
