@@ -16,7 +16,7 @@
  */
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {defaultQrz, hasOwnStation, isValidQrz, opensCreatedStation, type Station, withRoles} from '../src/components/settings/station/Station.ts'
+import {defaultQrz, hasOwnStation, isValidQrz, opensCreatedStation, type Station, withRoles, ownerChoices, matchesOwner} from '../src/components/settings/station/Station.ts'
 
 function station(role: Station['role'], id = role): Station {
   return {id, mainQRZ: 'F4XYZ', description: '', role}
@@ -70,4 +70,29 @@ test('a server that sends no role is asked the role of the user on each station'
   // The role the server sent is kept, and not asked again
   assert.deepEqual(asked.sort(), ['a', 'c'])
   assert.equal(hasOwnStation(result), true)
+})
+
+const users = [
+  {username: 'F4XYZ', email: 'xavier@example.org'},
+  {username: 'F1ABC', email: 'alice@example.org'},
+  {username: 'f5def', email: 'Bob@Radio.net'},
+]
+
+test('the owners offered are the users, by name, with their email', () => {
+  assert.deepEqual(ownerChoices(users), [
+    {title: 'F1ABC', subtitle: 'alice@example.org', value: 'F1ABC'},
+    {title: 'F4XYZ', subtitle: 'xavier@example.org', value: 'F4XYZ'},
+    {title: 'f5def', subtitle: 'Bob@Radio.net', value: 'f5def'},
+  ])
+  assert.deepEqual(ownerChoices([]), [])
+})
+
+test('an owner is found by a part of the name or of the email, whatever the case', () => {
+  const [alice, , bob] = ownerChoices(users)
+  assert.equal(matchesOwner('', alice), true)
+  assert.equal(matchesOwner('f1a', alice), true)
+  assert.equal(matchesOwner('ALICE@EX', alice), true)
+  assert.equal(matchesOwner('radio', alice), false)
+  assert.equal(matchesOwner('radio.NET', bob), true)
+  assert.equal(matchesOwner('zzz', bob), false)
 })

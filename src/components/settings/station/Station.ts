@@ -74,6 +74,26 @@ export async function withRoles(
   return Promise.all(stations.map(async (station) => station.role ? station : {...station, role: await roleOf(station.id)}))
 }
 
+/** A user offered as the owner of a station: the name is what the station grant holds. */
+export interface OwnerChoice {
+  title: string
+  subtitle: string
+  value: string
+}
+
+/** The users as owners to choose from, by name. */
+export function ownerChoices(users: ReadonlyArray<{ username: string, email: string }>): OwnerChoice[] {
+  return users
+    .map((user) => ({title: user.username, subtitle: user.email, value: user.username}))
+    .sort((a, b) => a.title.toLowerCase().localeCompare(b.title.toLowerCase()))
+}
+
+/** An owner matches what is typed when it is in its name or in its email, whatever the case. */
+export function matchesOwner(query: string, choice: OwnerChoice): boolean {
+  const typed = query.trim().toLowerCase()
+  return typed === '' || choice.title.toLowerCase().includes(typed) || choice.subtitle.toLowerCase().includes(typed)
+}
+
 /** A station of the user: one they own. A station the server gives no role for does not count. */
 export function hasOwnStation(stations: readonly Station[]): boolean {
   return stations.some((station) => station.role === 'OWNER')
