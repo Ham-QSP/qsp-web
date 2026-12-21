@@ -44,14 +44,14 @@ function openCreateDialog(admin: boolean) {
 
 const createdMessage = ref('')
 
-function onCreated(station: Station, owner: string) {
+async function onCreated(station: Station, owner: string) {
   if (opensCreatedStation(owner, authentStore.account?.name ?? '')) {
-    router.push(`/settings/station/${station.id}`)
+    await router.push(`/settings/station/${station.id}`)
     return
   }
   // Created for someone else: the administrator has no access to its page
   createdMessage.value = `Station ${station.mainQRZ} created for ${owner}`
-  loadStations()
+  await loadStations()
 }
 
 async function loadStations() {
