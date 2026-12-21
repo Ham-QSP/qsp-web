@@ -53,6 +53,10 @@ watch(open, (isOpen) => {
   errorMessage.value = ''
 })
 
+function isForbidden(error: unknown): boolean {
+  return (error as { response?: { status?: number } }).response?.status === 403
+}
+
 async function create() {
   saving.value = true
   errorMessage.value = ''
@@ -67,7 +71,9 @@ async function create() {
     open.value = false
     emit('created', station, props.admin ? owner.value.trim() : username.value)
   } catch (error) {
-    errorMessage.value = stationErrorText(error)
+    errorMessage.value = !props.admin && isForbidden(error)
+      ? 'This station already exists and is not named like you'
+      : stationErrorText(error)
   } finally {
     saving.value = false
   }
@@ -93,7 +99,7 @@ async function create() {
             :model-value="mainQRZ"
             label="Main QRZ"
             :rules="[qrzRule]"
-            :hint="admin ? '' : 'If this station already exists, you become its owner.'"
+            :hint="admin ? '' : 'An existing station is yours only when it is named like you.'"
             persistent-hint
             @update:model-value="mainQRZ = ($event ?? '').toUpperCase()"
           />
