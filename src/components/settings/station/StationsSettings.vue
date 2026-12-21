@@ -18,7 +18,7 @@
 <script setup lang="ts">
 import {useAuthentStore} from '@/stores/authent'
 import {useStationsStore} from '@/stores/stations'
-import {hasOwnStation, type Station, stationErrorText} from '@/components/settings/station/Station'
+import {hasOwnStation, opensCreatedStation, type Station, stationErrorText} from '@/components/settings/station/Station'
 import StationCreateDialog from '@/components/settings/station/StationCreateDialog.vue'
 
 const authentStore = useAuthentStore()
@@ -42,8 +42,16 @@ function openCreateDialog(admin: boolean) {
   createDialog.value = true
 }
 
-function openStation(station: Station) {
-  router.push(`/settings/station/${station.id}`)
+const createdMessage = ref('')
+
+function onCreated(station: Station, owner: string) {
+  if (opensCreatedStation(owner, authentStore.account?.name ?? '')) {
+    router.push(`/settings/station/${station.id}`)
+    return
+  }
+  // Created for someone else: the administrator has no access to its page
+  createdMessage.value = `Station ${station.mainQRZ} created for ${owner}`
+  loadStations()
 }
 
 async function loadStations() {
@@ -78,6 +86,15 @@ onMounted(loadStations)
         type="error"
         variant="tonal"
         :text="errorMessage"
+      />
+      <v-alert
+        v-if="createdMessage"
+        class="mb-2"
+        type="success"
+        variant="tonal"
+        closable
+        :text="createdMessage"
+        @click:close="createdMessage = ''"
       />
       <v-list lines="two">
         <v-list-item
@@ -127,7 +144,7 @@ onMounted(loadStations)
       <StationCreateDialog
         v-model="createDialog"
         :admin="adminDialog"
-        @created="openStation"
+        @created="onCreated"
       />
     </template>
   </v-card-text>

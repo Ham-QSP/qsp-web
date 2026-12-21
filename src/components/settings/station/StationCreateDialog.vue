@@ -26,7 +26,8 @@ import {defaultQrz, isValidQrz, type Station, stationErrorText} from '@/componen
  */
 const props = defineProps<{ admin: boolean }>()
 const open = defineModel<boolean>({required: true})
-const emit = defineEmits<{ created: [station: Station] }>()
+/** The owner is the user for a station of their own, the one the administrator chose otherwise. */
+const emit = defineEmits<{ created: [station: Station, owner: string] }>()
 
 const authentStore = useAuthentStore()
 const stationsStore = useStationsStore()
@@ -64,7 +65,7 @@ async function create() {
       })
       : await stationsStore.takeOwnStation({mainQRZ: mainQRZ.value, description: description.value})
     open.value = false
-    emit('created', station)
+    emit('created', station, props.admin ? owner.value.trim() : username.value)
   } catch (error) {
     errorMessage.value = stationErrorText(error)
   } finally {

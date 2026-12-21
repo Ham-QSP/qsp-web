@@ -16,7 +16,7 @@
  */
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {defaultQrz, hasOwnStation, isValidQrz, type Station} from '../src/components/settings/station/Station.ts'
+import {defaultQrz, hasOwnStation, isValidQrz, opensCreatedStation, type Station} from '../src/components/settings/station/Station.ts'
 
 function station(role: Station['role'], id = role): Station {
   return {id, mainQRZ: 'F4XYZ', description: '', role}
@@ -43,4 +43,12 @@ test('the indicative proposed for a user is their name, valid', () => {
   assert.equal(defaultQrz('a'.repeat(30)), 'A'.repeat(20))
   assert.equal(defaultQrz(''), '')
   assert.equal(isValidQrz(defaultQrz('jean-luc.dupont')), true)
+})
+
+test('the page of a station created is opened only for its owner', () => {
+  assert.equal(opensCreatedStation('f4xyz', 'f4xyz'), true)
+  assert.equal(opensCreatedStation(' f4xyz ', 'f4xyz'), true)
+  // An administrator who creates a station for someone else has no access to it
+  assert.equal(opensCreatedStation('bob', 'alice'), false)
+  assert.equal(opensCreatedStation('', 'alice'), false)
 })

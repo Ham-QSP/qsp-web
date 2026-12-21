@@ -76,6 +76,14 @@ export function defaultQrz(username: string): string {
   return username.toUpperCase().replace(/[^A-Z0-9_]/g, '_').slice(0, MAX_QRZ_LENGTH)
 }
 
+/**
+ * The page of a station created is opened only for its owner: an administrator who created it for someone else has
+ * no access to it, and would land on an error.
+ */
+export function opensCreatedStation(owner: string, username: string): boolean {
+  return owner.trim() !== '' && owner.trim() === username
+}
+
 export function stationErrorText(error: unknown): string {
   const response = (error as { response?: { status?: number, data?: { message?: string, detail?: string } } }).response
   if (response?.status === 403) return 'You are not allowed to access this station'
