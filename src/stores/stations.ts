@@ -19,6 +19,7 @@ import {defineStore} from 'pinia'
 import {useAxiosStore} from "@/stores/Axios";
 import {useAgentConnectionStore} from "@/stores/AgentConnection";
 import {useAuthentStore} from "@/stores/authent";
+import {withRoles} from "@/components/settings/station/Station";
 import type {
   AgentUpdate,
   Station,
@@ -38,7 +39,8 @@ export const useStationsStore = defineStore('stations', {
     async getStations(): Promise<Station[]> {
       return this.axiosStore.axios
         .get<Station[]>(this.agentConnectionStore.signalingUrl("/station"))
-        .then((response) => response.data);
+        // A server that does not send the role in the list is asked for it, station by station
+        .then((response) => withRoles(response.data, (id) => this.getCurrentUserRole(id)));
     },
     async getStation(id: string): Promise<Station> {
       const station = await this.axiosStore.axios

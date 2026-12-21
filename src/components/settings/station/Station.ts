@@ -58,6 +58,17 @@ export function canManageStation(station: Station | null): boolean {
   return station?.role === 'OWNER'
 }
 
+/**
+ * The stations with the role of the user on each. A server that sends no role (it is in the list only since the
+ * stations of one's own) is asked through `roleOf`, for the stations that lack it.
+ */
+export async function withRoles(
+  stations: Station[],
+  roleOf: (stationId: string) => Promise<StationRole>,
+): Promise<Station[]> {
+  return Promise.all(stations.map(async (station) => station.role ? station : {...station, role: await roleOf(station.id)}))
+}
+
 /** A station of the user: one they own. A station the server gives no role for does not count. */
 export function hasOwnStation(stations: readonly Station[]): boolean {
   return stations.some((station) => station.role === 'OWNER')

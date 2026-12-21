@@ -16,7 +16,7 @@
  */
 import {test} from 'node:test'
 import assert from 'node:assert/strict'
-import {defaultQrz, hasOwnStation, isValidQrz, opensCreatedStation, type Station} from '../src/components/settings/station/Station.ts'
+import {defaultQrz, hasOwnStation, isValidQrz, opensCreatedStation, type Station, withRoles} from '../src/components/settings/station/Station.ts'
 
 function station(role: Station['role'], id = role): Station {
   return {id, mainQRZ: 'F4XYZ', description: '', role}
@@ -51,4 +51,23 @@ test('the page of a station created is opened only for its owner', () => {
   // An administrator who creates a station for someone else has no access to it
   assert.equal(opensCreatedStation('bob', 'alice'), false)
   assert.equal(opensCreatedStation('', 'alice'), false)
+})
+
+test('a server that sends no role is asked the role of the user on each station', async () => {
+  const asked: string[] = []
+  const stations = [
+    {id: 'a', mainQRZ: 'A', description: ''},
+    {id: 'b', mainQRZ: 'B', description: '', role: 'MEMBER'},
+    {id: 'c', mainQRZ: 'C', description: ''},
+  ] as Station[]
+
+  const result = await withRoles(stations, async (id) => {
+    asked.push(id)
+    return id === 'a' ? 'OWNER' : 'MEMBER'
+  })
+
+  assert.deepEqual(result.map((station) => [station.id, station.role]), [['a', 'OWNER'], ['b', 'MEMBER'], ['c', 'MEMBER']])
+  // The role the server sent is kept, and not asked again
+  assert.deepEqual(asked.sort(), ['a', 'c'])
+  assert.equal(hasOwnStation(result), true)
 })
