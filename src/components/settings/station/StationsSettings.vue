@@ -18,14 +18,41 @@
 <script setup lang="ts">
 import {useAuthentStore} from '@/stores/authent'
 import {useStationsStore} from '@/stores/stations'
-import {type Station, stationErrorText} from '@/components/settings/station/Station'
+import {hasOwnStation, opensCreatedStation, type Station, stationErrorText} from '@/components/settings/station/Station'
+import StationCreateDialog from '@/components/settings/station/StationCreateDialog.vue'
 
 const authentStore = useAuthentStore()
+const router = useRouter()
 const stationsStore = useStationsStore()
 
 const stationList = ref<Station[]>([])
 const loading = ref(false)
 const errorMessage = ref('')
+const createDialog = ref(false)
+/** The dialog creates the station of any owner for an administrator, the station of the user otherwise. */
+const adminDialog = ref(false)
+
+// Both buttons wait for the list: before it, the user's stations are not known.
+const loaded = computed(() => !loading.value && !errorMessage.value)
+const canAddStation = computed(() => loaded.value && authentStore.hasPermission('administrate'))
+const canCreateOwnStation = computed(() => loaded.value && !hasOwnStation(stationList.value))
+
+function openCreateDialog(admin: boolean) {
+  adminDialog.value = admin
+  createDialog.value = true
+}
+
+const createdMessage = ref('')
+
+async function onCreated(station: Station, owner: string) {
+  if (opensCreatedStation(owner, authentStore.account?.name ?? '')) {
+    await router.push(`/settings/station/${station.id}`)
+    return
+  }
+  // Created for someone else: the administrator has no access to its page
+  createdMessage.value = `Station ${station.mainQRZ} created for ${owner}`
+  await loadStations()
+}
 
 async function loadStations() {
   if (!authentStore.isAuthenticated()) return
@@ -60,6 +87,15 @@ onMounted(loadStations)
         variant="tonal"
         :text="errorMessage"
       />
+      <v-alert
+        v-if="createdMessage"
+        class="mb-2"
+        type="success"
+        variant="tonal"
+        closable
+        :text="createdMessage"
+        @click:close="createdMessage = ''"
+      />
       <v-list lines="two">
         <v-list-item
           v-for="station in stationList"
@@ -79,6 +115,24 @@ onMounted(loadStations)
       </v-list>
 
       <v-btn
+        v-if="canAddStation"
+        class="mt-2 mr-2"
+        color="primary"
+        prepend-icon="mdi-plus"
+        @click="openCreateDialog(true)"
+      >
+        New station
+      </v-btn>
+      <v-btn
+        v-if="canCreateOwnStation"
+        class="mt-2 mr-2"
+        :color="canAddStation ? undefined : 'primary'"
+        prepend-icon="mdi-radio-tower"
+        @click="openCreateDialog(false)"
+      >
+        Create my station
+      </v-btn>
+      <v-btn
         class="mt-2"
         variant="text"
         prepend-icon="mdi-refresh"
@@ -87,6 +141,11 @@ onMounted(loadStations)
       >
         Refresh
       </v-btn>
+      <StationCreateDialog
+        v-model="createDialog"
+        :admin="adminDialog"
+        @created="onCreated"
+      />
     </template>
   </v-card-text>
 </template>

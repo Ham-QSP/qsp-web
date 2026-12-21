@@ -31,6 +31,7 @@ declare module 'vue' {
     SettingsNavLayout: typeof import('./components/settings/SettingsNavLayout.vue')['default']
     StationAccessSettings: typeof import('./components/settings/station/StationAccessSettings.vue')['default']
     StationAgentsSettings: typeof import('./components/settings/station/StationAgentsSettings.vue')['default']
+    StationCreateDialog: typeof import('./components/settings/station/StationCreateDialog.vue')['default']
     StationGeneralSettings: typeof import('./components/settings/station/StationGeneralSettings.vue')['default']
     StationsSettings: typeof import('./components/settings/station/StationsSettings.vue')['default']
     TransceiverControl: typeof import('./components/TransceiverControl.vue')['default']

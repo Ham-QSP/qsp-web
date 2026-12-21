@@ -19,8 +19,10 @@ import {defineStore} from 'pinia'
 import {useAxiosStore} from "@/stores/Axios";
 import {useAgentConnectionStore} from "@/stores/AgentConnection";
 import {useAuthentStore} from "@/stores/authent";
+import {withRoles} from "@/components/settings/station/Station";
 import type {
   AgentUpdate,
+  OwnStationUpdate,
   Station,
   StationCreate,
   StationGrant,
@@ -38,7 +40,8 @@ export const useStationsStore = defineStore('stations', {
     async getStations(): Promise<Station[]> {
       return this.axiosStore.axios
         .get<Station[]>(this.agentConnectionStore.signalingUrl("/station"))
-        .then((response) => response.data);
+        // A server that does not send the role in the list is asked for it, station by station
+        .then((response) => withRoles(response.data, (id) => this.getCurrentUserRole(id)));
     },
     async getStation(id: string): Promise<Station> {
       const station = await this.axiosStore.axios
@@ -59,6 +62,12 @@ export const useStationsStore = defineStore('stations', {
     async createStation(request: StationCreate): Promise<Station> {
       return this.axiosStore.axios
         .post<Station>(this.agentConnectionStore.signalingUrl("/station"), request)
+        .then((response) => response.data);
+    },
+    // The user takes the station named like their account: it is created, or they become its owner when it exists.
+    async takeOwnStation(request: OwnStationUpdate): Promise<Station> {
+      return this.axiosStore.axios
+        .post<Station>(this.agentConnectionStore.signalingUrl("/station/@me"), request)
         .then((response) => response.data);
     },
     async updateStation(id: string, request: StationUpdate): Promise<Station> {
