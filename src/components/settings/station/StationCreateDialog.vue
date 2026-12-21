@@ -99,7 +99,8 @@ async function create() {
             :model-value="mainQRZ"
             label="Main QRZ"
             :rules="[qrzRule]"
-            :hint="admin ? '' : 'An existing station is yours only when it is named like you.'"
+            :readonly="!admin"
+            :hint="admin ? '' : 'Your station is named like your account.'"
             persistent-hint
             @update:model-value="mainQRZ = ($event ?? '').toUpperCase()"
           />
