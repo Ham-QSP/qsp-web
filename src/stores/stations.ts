@@ -22,6 +22,7 @@ import {useAuthentStore} from "@/stores/authent";
 import {withRoles} from "@/components/settings/station/Station";
 import type {
   AgentUpdate,
+  OwnStationUpdate,
   Station,
   StationCreate,
   StationGrant,
@@ -63,8 +64,8 @@ export const useStationsStore = defineStore('stations', {
         .post<Station>(this.agentConnectionStore.signalingUrl("/station"), request)
         .then((response) => response.data);
     },
-    // The user takes a station of their own: it is created, or they become its owner when it exists.
-    async takeOwnStation(request: StationUpdate): Promise<Station> {
+    // The user takes the station named like their account: it is created, or they become its owner when it exists.
+    async takeOwnStation(request: OwnStationUpdate): Promise<Station> {
       return this.axiosStore.axios
         .post<Station>(this.agentConnectionStore.signalingUrl("/station/@me"), request)
         .then((response) => response.data);

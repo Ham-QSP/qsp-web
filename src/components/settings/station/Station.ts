@@ -43,6 +43,11 @@ export interface StationGrantUpdate {
   role: StationRole
 }
 
+/** The station of a user is named like their account: the request gives its description only. */
+export interface OwnStationUpdate {
+  description: string
+}
+
 export interface StationCreate extends StationUpdate {
   grants: StationGrantUpdate[]
 }

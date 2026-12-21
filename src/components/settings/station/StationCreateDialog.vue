@@ -53,10 +53,6 @@ watch(open, (isOpen) => {
   errorMessage.value = ''
 })
 
-function isForbidden(error: unknown): boolean {
-  return (error as { response?: { status?: number } }).response?.status === 403
-}
-
 async function create() {
   saving.value = true
   errorMessage.value = ''
@@ -67,13 +63,11 @@ async function create() {
         description: description.value,
         grants: [{subject: owner.value.trim(), role: 'OWNER'}],
       })
-      : await stationsStore.takeOwnStation({mainQRZ: mainQRZ.value, description: description.value})
+      : await stationsStore.takeOwnStation({description: description.value})
     open.value = false
     emit('created', station, props.admin ? owner.value.trim() : username.value)
   } catch (error) {
-    errorMessage.value = !props.admin && isForbidden(error)
-      ? 'This station already exists and is not named like you'
-      : stationErrorText(error)
+    errorMessage.value = stationErrorText(error)
   } finally {
     saving.value = false
   }
