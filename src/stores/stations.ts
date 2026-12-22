@@ -30,6 +30,7 @@ import type {
   StationRole,
   StationUpdate
 } from "@/components/settings/station/Station";
+import type {Invitation, InvitationCreate, InvitationLimits} from "@/components/settings/station/Invitation";
 import type {AgentDetail} from "@/components/agent/Agent";
 
 export const useStationsStore = defineStore('stations', {
@@ -117,6 +118,25 @@ export const useStationsStore = defineStore('stations', {
     async deleteStationAgent(stationId: string, agentId: string): Promise<void> {
       await this.axiosStore.axios
         .delete(this.agentConnectionStore.signalingUrl(`/station/${stationId}/agent/${agentId}`));
+    },
+    async getInvitationLimits(stationId: string): Promise<InvitationLimits> {
+      return this.axiosStore.axios
+        .get<InvitationLimits>(this.agentConnectionStore.signalingUrl(`/station/${stationId}/invitation/limits`))
+        .then((response) => response.data);
+    },
+    async getInvitations(stationId: string): Promise<Invitation[]> {
+      return this.axiosStore.axios
+        .get<Invitation[]>(this.agentConnectionStore.signalingUrl(`/station/${stationId}/invitation`))
+        .then((response) => response.data);
+    },
+    async createInvitation(stationId: string, request: InvitationCreate): Promise<Invitation> {
+      return this.axiosStore.axios
+        .post<Invitation>(this.agentConnectionStore.signalingUrl(`/station/${stationId}/invitation`), request)
+        .then((response) => response.data);
+    },
+    async revokeInvitation(stationId: string, invitationId: string): Promise<void> {
+      await this.axiosStore.axios
+        .delete(this.agentConnectionStore.signalingUrl(`/station/${stationId}/invitation/${invitationId}`));
     },
   },
 })

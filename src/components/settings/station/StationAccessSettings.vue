@@ -20,6 +20,8 @@ import {useAuthentStore} from '@/stores/authent'
 import {useStationsStore} from '@/stores/stations'
 import {useUsersStore} from '@/stores/users'
 import type {UserSummary} from '@/components/settings/admin/User'
+import InvitationWizard from '@/components/settings/station/InvitationWizard.vue'
+import {type Invitation, invitationSummary} from '@/components/settings/station/Invitation'
 import {
   canManageStation,
   type StationGrant,
@@ -75,13 +77,52 @@ function isGranted(user: UserSummary) {
   return grants.value.some((grant) => grant.subject === user.username)
 }
 
+const invitations = ref<Invitation[]>([])
+const inviteDialog = ref(false)
+const copiedInvitation = ref('')
+const dateFormat = new Intl.DateTimeFormat(undefined, {dateStyle: 'medium', timeStyle: 'short'})
+
+function expiry(invitation: Invitation) {
+  return dateFormat.format(new Date(invitation.expiresAt))
+}
+
+async function loadInvitations() {
+  // Only the owners see the invitations; the others have no access to them.
+  invitations.value = canManage.value ? await stationsStore.getInvitations(props.stationId) : []
+}
+
+async function copyLink(invitation: Invitation) {
+  if (!invitation.url) return
+  try {
+    await navigator.clipboard.writeText(invitation.url)
+    copiedInvitation.value = invitation.id
+  } catch {
+    errorMessage.value = 'Unable to copy the link'
+  }
+}
+
+async function revoke(invitation: Invitation) {
+  saving.value = true
+  errorMessage.value = ''
+  try {
+    await stationsStore.revokeInvitation(props.stationId, invitation.id)
+    invitations.value = invitations.value.filter((i) => i.id !== invitation.id)
+  } catch (error) {
+    errorMessage.value = stationErrorText(error)
+  } finally {
+    saving.value = false
+  }
+}
+
 async function load() {
   loading.value = true
   errorMessage.value = ''
   try {
     grants.value = await stationsStore.getStationGrants(props.stationId)
+    await loadInvitations()
   } catch (error) {
     grants.value = []
+    invitations.value = []
     errorMessage.value = stationErrorText(error)
   } finally {
     loading.value = false
@@ -188,6 +229,8 @@ watch(searchEmail, () => {
 
 onMounted(load)
 watch(() => props.stationId, load)
+// The role of the user can change while the page is open.
+watch(canManage, () => loadInvitations().catch((error) => (errorMessage.value = stationErrorText(error))))
 </script>
 
 <template>
@@ -277,7 +320,60 @@ watch(() => props.stationId, load)
       >
         Add user
       </v-btn>
+      <v-btn
+        v-if="canManage"
+        class="ml-2"
+        color="primary"
+        variant="tonal"
+        prepend-icon="mdi-email-plus-outline"
+        @click="inviteDialog = true"
+      >
+        Invite
+      </v-btn>
     </div>
+
+    <template v-if="canManage && !loading">
+      <v-divider class="my-4" />
+      <div class="text-subtitle-1">
+        Invitations
+      </div>
+      <v-list>
+        <v-list-item
+          v-for="invitation in invitations"
+          :key="invitation.id"
+          :prepend-icon="invitation.kind === 'EMAIL' ? 'mdi-email-outline' : 'mdi-link-variant'"
+          :title="invitationSummary(invitation)"
+          :subtitle="`${invitation.kind === 'EMAIL' ? 'By email' : 'By link'} · ${invitation.role === 'OWNER' ? 'Owner' : 'Member'} · expires ${expiry(invitation)}`"
+        >
+          <template #append>
+            <v-btn
+              v-if="invitation.kind === 'LINK' && invitation.url"
+              variant="text"
+              prepend-icon="mdi-content-copy"
+              :text="copiedInvitation === invitation.id ? 'Copied' : 'Copy link'"
+              @click="copyLink(invitation)"
+            />
+            <v-btn
+              variant="text"
+              color="error"
+              text="Revoke"
+              :disabled="saving"
+              @click="revoke(invitation)"
+            />
+          </template>
+        </v-list-item>
+        <v-list-item
+          v-if="invitations.length === 0"
+          title="No pending invitation"
+        />
+      </v-list>
+    </template>
+
+    <InvitationWizard
+      v-model="inviteDialog"
+      :station-id="stationId"
+      @created="loadInvitations"
+    />
 
     <v-dialog
       v-model="addDialog"

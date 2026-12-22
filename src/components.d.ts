@@ -21,6 +21,7 @@ declare module 'vue' {
     HomeHero: typeof import('./components/home/HomeHero.vue')['default']
     HowItWorks: typeof import('./components/home/HowItWorks.vue')['default']
     HowItWorksDiagram: typeof import('./components/home/HowItWorksDiagram.vue')['default']
+    InvitationWizard: typeof import('./components/settings/station/InvitationWizard.vue')['default']
     LoggedInCard: typeof import('./components/login/LoggedInCard.vue')['default']
     LoginButton: typeof import('./components/login/LoginButton.vue')['default']
     PreferencesSettings: typeof import('./components/settings/preferences/PreferencesSettings.vue')['default']
