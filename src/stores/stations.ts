@@ -30,7 +30,7 @@ import type {
   StationRole,
   StationUpdate
 } from "@/components/settings/station/Station";
-import type {Invitation, InvitationCreate, InvitationLimits} from "@/components/settings/station/Invitation";
+import type {Invitation, InvitationCreate, InvitationDetail, InvitationLimits} from "@/components/settings/station/Invitation";
 import type {AgentDetail} from "@/components/agent/Agent";
 
 export const useStationsStore = defineStore('stations', {
@@ -137,6 +137,20 @@ export const useStationsStore = defineStore('stations', {
     async revokeInvitation(stationId: string, invitationId: string): Promise<void> {
       await this.axiosStore.axios
         .delete(this.agentConnectionStore.signalingUrl(`/station/${stationId}/invitation/${invitationId}`));
+    },
+    async lookupInvitation(code: string): Promise<InvitationDetail> {
+      return this.axiosStore.axios
+        .post<InvitationDetail>(this.agentConnectionStore.signalingUrl('/invitation/lookup'), {code})
+        .then((response) => response.data);
+    },
+    async acceptInvitation(code: string): Promise<Station> {
+      return this.axiosStore.axios
+        .post<Station>(this.agentConnectionStore.signalingUrl('/invitation/accept'), {code})
+        .then((response) => response.data);
+    },
+    async declineInvitation(code: string): Promise<void> {
+      await this.axiosStore.axios
+        .post(this.agentConnectionStore.signalingUrl('/invitation/decline'), {code});
     },
   },
 })

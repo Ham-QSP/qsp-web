@@ -34,6 +34,19 @@ export interface Invitation {
   url?: string
 }
 
+/** What a signed in user sees of the invitation addressed to them. */
+export interface InvitationDetail {
+  id: string
+  kind: InvitationKind
+  role: StationRole
+  stationQrz: string
+  stationDescription: string
+  createdBy: string
+  expiresAt: string
+  /** The role the user already has on the station, if any. */
+  currentRole?: StationRole | null
+}
+
 /** The limits of the server, as ISO-8601 durations (e.g. PT720H). */
 export interface InvitationLimits {
   maxValidity: string

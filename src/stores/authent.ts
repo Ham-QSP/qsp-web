@@ -237,7 +237,7 @@ export const useAuthentStore = defineStore('authent', {
     },
 
 
-    async login(prompt?: "create") {
+    async login(prompt?: "create", invitation?: string) {
       console.log("Auth: login");
       this.loginState = LoginState.REDIRECT_START;
       const windowFeatures = prompt === "create" ? "popup,width=400,height=600" : "popup,width=400,height=500";
@@ -257,6 +257,9 @@ export const useAuthentStore = defineStore('authent', {
       params.append("state", state);
       if (prompt) {
         params.append("prompt", prompt);
+      }
+      if (invitation) {
+        params.append("invitation", invitation);
       }
 
       const url = new URL(this.authenticationUrl(`/oauth2/authorize?${params.toString()}`));
