@@ -23,13 +23,22 @@ export const INVITATION_STORAGE_KEY = 'qsp-invitation'
  */
 export function readInvitationCode(search: string, storage: Pick<Storage, 'getItem' | 'setItem'>): string | null {
   const fromQuery = new URLSearchParams(search).get('code')
-  if (fromQuery) {
-    storage.setItem(INVITATION_STORAGE_KEY, fromQuery)
-    return fromQuery
+  try {
+    if (fromQuery) {
+      storage.setItem(INVITATION_STORAGE_KEY, fromQuery)
+      return fromQuery
+    }
+    return storage.getItem(INVITATION_STORAGE_KEY) || null
+  } catch {
+    // The storage can be blocked (private mode): the code of the query is still usable.
+    return fromQuery || null
   }
-  return storage.getItem(INVITATION_STORAGE_KEY) || null
 }
 
 export function clearInvitationCode(storage: Pick<Storage, 'removeItem'>): void {
-  storage.removeItem(INVITATION_STORAGE_KEY)
+  try {
+    storage.removeItem(INVITATION_STORAGE_KEY)
+  } catch {
+    // Nothing to forget when the storage is unavailable.
+  }
 }

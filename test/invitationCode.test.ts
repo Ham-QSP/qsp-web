@@ -53,3 +53,21 @@ test('clearInvitationCode forgets the code', () => {
   clearInvitationCode(storage)
   assert.equal(readInvitationCode('', storage), null)
 })
+
+const throwingStorage = {
+  getItem: (): string | null => { throw new Error('blocked') },
+  setItem: (): void => { throw new Error('blocked') },
+  removeItem: (): void => { throw new Error('blocked') },
+}
+
+test('an unavailable storage still gives the code of the query', () => {
+  assert.equal(readInvitationCode('?code=abc', throwingStorage), 'abc')
+})
+
+test('an unavailable storage without code in the query gives null', () => {
+  assert.equal(readInvitationCode('', throwingStorage), null)
+})
+
+test('clearInvitationCode does not throw when the storage is unavailable', () => {
+  assert.doesNotThrow(() => clearInvitationCode(throwingStorage))
+})
