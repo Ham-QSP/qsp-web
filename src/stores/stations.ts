@@ -152,5 +152,19 @@ export const useStationsStore = defineStore('stations', {
       await this.axiosStore.axios
         .post(this.agentConnectionStore.signalingUrl('/invitation/decline'), {code});
     },
+    async getPendingInvitations(): Promise<InvitationDetail[]> {
+      return this.axiosStore.axios
+        .get<InvitationDetail[]>(this.agentConnectionStore.signalingUrl('/invitation/@me'))
+        .then((response) => response.data);
+    },
+    async acceptPending(id: string): Promise<Station> {
+      return this.axiosStore.axios
+        .post<Station>(this.agentConnectionStore.signalingUrl(`/invitation/${id}/accept`))
+        .then((response) => response.data);
+    },
+    async declinePending(id: string): Promise<void> {
+      await this.axiosStore.axios
+        .post(this.agentConnectionStore.signalingUrl(`/invitation/${id}/decline`));
+    },
   },
 })

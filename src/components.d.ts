@@ -24,6 +24,7 @@ declare module 'vue' {
     InvitationWizard: typeof import('./components/settings/station/InvitationWizard.vue')['default']
     LoggedInCard: typeof import('./components/login/LoggedInCard.vue')['default']
     LoginButton: typeof import('./components/login/LoginButton.vue')['default']
+    PendingInvitations: typeof import('./components/settings/station/PendingInvitations.vue')['default']
     PreferencesSettings: typeof import('./components/settings/preferences/PreferencesSettings.vue')['default']
     ProfileSettings: typeof import('./components/settings/profile/ProfileSettings.vue')['default']
     ReceiverControlMenu: typeof import('./components/rig/ReceiverControlMenu.vue')['default']

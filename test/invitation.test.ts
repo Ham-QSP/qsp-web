@@ -20,8 +20,10 @@ import {
   durationHours,
   invitationCreateBody,
   invitationSummary,
+  pendingLabel,
   validateInvitationForm,
   type Invitation,
+  type InvitationDetail,
   type InvitationForm,
   type InvitationLimits,
 } from '../src/components/settings/station/Invitation.ts'
@@ -85,4 +87,13 @@ function invitation(patch: Partial<Invitation>): Invitation {
 test('an invitation is summed up by its recipient or by its uses', () => {
   assert.equal(invitationSummary(invitation({kind: 'EMAIL', callsign: 'F4XYZ', email: 'x@example.org', maxUses: 1, uses: 0})), 'F4XYZ')
   assert.equal(invitationSummary(invitation({})), '2 / 5 used')
+})
+
+const pending: InvitationDetail = {
+  id: 'i1', kind: 'EMAIL', role: 'MEMBER', stationQrz: 'F4XYZ', stationDescription: '', createdBy: 'F4ABC', expiresAt: '2027-01-01T00:00:00Z',
+}
+
+test('a pending invitation is labelled with the station, the role and the sender', () => {
+  assert.equal(pendingLabel(pending), 'F4XYZ as Member, from F4ABC')
+  assert.equal(pendingLabel({...pending, role: 'OWNER'}), 'F4XYZ as Owner, from F4ABC')
 })

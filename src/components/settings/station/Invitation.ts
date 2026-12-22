@@ -111,3 +111,9 @@ export function invitationSummary(invitation: Invitation): string {
   if (invitation.kind === 'EMAIL') return invitation.callsign ?? invitation.email ?? ''
   return `${invitation.uses} / ${invitation.maxUses} used`
 }
+
+/** One line for an invitation waiting for the user: « F4XYZ as Member, from F4ABC ». */
+export function pendingLabel(invitation: InvitationDetail): string {
+  const role = invitation.role === 'OWNER' ? 'Owner' : 'Member'
+  return `${invitation.stationQrz} as ${role}, from ${invitation.createdBy}`
+}
