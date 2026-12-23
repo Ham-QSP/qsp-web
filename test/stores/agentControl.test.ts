@@ -71,8 +71,8 @@ function capabilities(ranges: {lower: number, upper: number, modes: number[]}[])
 test('registering the channel says hello and resets the state', () => {
   const [hello] = agent.sent()
   expect(hello.message.case).toBe('agent')
-  expect((hello.message.value as any).agentMessage).toMatchObject({
-    case: 'hello', value: {protocolVersionMajor: 1, protocolVersionMinor: 1},
+  expect(hello.message.value).toMatchObject({
+    agentMessage: {case: 'hello', value: {protocolVersionMajor: 1, protocolVersionMinor: 1}},
   })
   expect(store.vfoState).toEqual({frequency: 0, mode: 'AM', filterWidth: null})
   expect(store.transceiverCapabilities).toBeNull()

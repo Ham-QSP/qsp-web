@@ -46,7 +46,7 @@ export function fakeDataChannel(readyState: RTCDataChannelState = 'open') {
   const last = () => {
     const message = sent().at(-1)?.message
     if (message?.case !== 'transceiver') throw new Error('No message about the transceiver was sent')
-    return message.value.transceiverMessage as {case: string, value: any}
+    return message.value.transceiverMessage as {case: string, value: Record<string, unknown>}
   }
   return {channel, sent, last}
 }
