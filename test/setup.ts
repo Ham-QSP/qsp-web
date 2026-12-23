@@ -21,3 +21,7 @@ Object.assign(globalThis, {
     width: 1024, height: 768, scale: 1, offsetLeft: 0, offsetTop: 0, pageLeft: 0, pageTop: 0,
   }),
 })
+
+// Vue leaves the objects of the browser as they are in a state, and tells them by their tag. Without it, the
+// AbortController of happy-dom is wrapped in a reactive proxy, and a store no longer recognises its own
+Object.defineProperty(AbortController.prototype, Symbol.toStringTag, {value: 'AbortController', configurable: true})
