@@ -29,6 +29,15 @@ class AuthentAccount {
 let markReady: () => void = () => {}
 const readyPromise = new Promise<void>((resolve) => { markReady = resolve })
 
+/** The refresh under way, shared by all who ask during it: a refresh token may only be usable once. */
+let refreshing: {token: string, answer: Promise<AxiosResponse<TokenResponse>>} | null = null
+
+/** The server says no to the refresh token, as opposed to a server that cannot be reached or that fails. */
+function isRefusal(error: unknown): boolean {
+  const status = (error as {response?: {status?: number}} | null)?.response?.status
+  return status === 400 || status === 401
+}
+
 interface AuthenticationBroadcastMessage {
   action: string;
   code?: string;
@@ -351,6 +360,16 @@ export const useAuthentStore = defineStore('authent', {
       return axios.post<TokenResponse>(this.authenticationUrl("/oauth2/token"), params);
     },
 
+    refreshOnce(refreshToken: string): Promise<AxiosResponse<TokenResponse>> {
+      if (refreshing?.token !== refreshToken) {
+        const answer = this.getTokenFromARefreshToken(refreshToken).finally(() => {
+          refreshing = null
+        })
+        refreshing = {token: refreshToken, answer}
+      }
+      return refreshing.answer
+    },
+
     async validateOrRefreshToken(tokenResponse: TokenResponse) {
       console.debug("Auth: Validate token or refresh");
       if (tokenResponse != null) {
@@ -361,7 +380,7 @@ export const useAuthentStore = defineStore('authent', {
         }
         else {
           console.debug("Auth: Access token is expired or invalid. Try to refresh token");
-          const newTokenResponse = await this.getTokenFromARefreshToken(tokenResponse.refresh_token);
+          const newTokenResponse = await this.refreshOnce(tokenResponse.refresh_token);
           accessTokenValid = true;
           console.debug("Auth: Refresh token success");
           this.handleSuccessTokenResponseAcquisition(newTokenResponse.data);
@@ -377,9 +396,15 @@ export const useAuthentStore = defineStore('authent', {
       }
 
       if (this.tokenResponse != null) {
-        const hasValidToken = await this.validateOrRefreshToken(this.tokenResponse);
-        if (hasValidToken) {
-          return this.tokenResponse.access_token;
+        try {
+          if (await this.validateOrRefreshToken(this.tokenResponse)) {
+            return this.tokenResponse.access_token;
+          }
+        } catch (error) {
+          if (!isRefusal(error)) {
+            throw error
+          }
+          console.warn("Auth: the refresh token is refused", error)
         }
       }
 

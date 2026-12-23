@@ -243,8 +243,20 @@ test('without a connection the frequency and the mode are not stepped', () => {
   expect(store.vfoState).toBeNull()
 })
 
-// Known defect: -1000 cannot be encoded as uint64, and the action throws
-test.fails('stepping down before the frequency is known does nothing', () => {
+test('stepping down before the frequency is known does nothing', () => {
   store.increaseFrequency(-1000)
   expect(agent.sent()).toHaveLength(1) // the hello only
+})
+
+test.each([1000, -1000])('a step of %i is ignored while the frequency is unknown', (step) => {
+  store.increaseFrequency(step)
+  expect(store.vfoState?.frequency).toBe(0)
+  expect(agent.sent()).toHaveLength(1)
+})
+
+test.each([-1000, -2000])('a step of %i from 1 kHz does not go to zero or under', (step) => {
+  store.vfoState!.frequency = 1000
+  store.increaseFrequency(step)
+  expect(store.vfoState?.frequency).toBe(1000)
+  expect(agent.sent()).toHaveLength(1)
 })
