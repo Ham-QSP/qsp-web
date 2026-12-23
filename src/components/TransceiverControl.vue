@@ -42,14 +42,19 @@ import {drawReceiverBadge} from '@/rig/receiverBadge'
 import {
   availableControls,
   badgeText,
+  controlName,
+  dbChoices,
+  dbValues,
   hasLevel,
   hasSwitch,
   isActive,
   levelRatio,
   NO_RECEIVER_CAPABILITIES,
-  preampChoices,
+  RECEIVER_CONTROLS,
   type ReceiverControl,
   type ReceiverState,
+  rememberedLevel,
+  showsLevelBar,
   snapLevel,
   toggleCommand,
 } from '@/rig/receiverControls'
@@ -99,7 +104,7 @@ const widths = computed(() => filterWidths(transceiverCapabilities.value?.filter
 const normalWidth = computed(() => normalFilterWidth(transceiverCapabilities.value?.filters ?? [], mode.value))
 const filterWidth = computed(() => vfoState.value?.filterWidth ?? null)
 const filterText = computed(() => filterWidth.value === null ? 'FIL' : formatFilterWidth(filterWidth.value))
-/** Noise reduction, noise blanker and preamplifier: the badges the transceiver offers. */
+/** Noise reduction, noise blanker, preamplifier, attenuator, RF gain and squelch: the badges the transceiver offers. */
 const receiverCapabilities = computed(() => transceiverCapabilities.value?.receiver ?? NO_RECEIVER_CAPABILITIES)
 const receiverControls = computed(() => availableControls(receiverCapabilities.value))
 /** A level being set with the slider of a menu: shown in place of the one of the agent, which comes back late. */
@@ -111,11 +116,11 @@ const shownReceiverState = computed<ReceiverState>(() => {
     levels: {...receiverState.value.levels, [adjusting.value.control]: adjusting.value.value},
   }
 })
-/** The last level above 0 of each control, to come back to when it is switched on again by a tap. */
+/** The last level of each control that a tap can come back to, to come back to when it is switched on again by a tap. */
 const lastLevels: Partial<Record<ReceiverControl, number>> = {}
 watch(() => ({...receiverState.value.levels}), (levels) => {
   for (const [control, value] of Object.entries(levels) as [ReceiverControl, number][]) {
-    if (value > 0) lastLevels[control] = value
+    if (rememberedLevel(control, receiverCapabilities.value, value)) lastLevels[control] = value
   }
 }, {immediate: true})
 const displayFont = tokens.font.mono
@@ -153,6 +158,10 @@ const compactLayoutParameter: CompactLayoutParameter = {
   receiverBadgeGap: 4,
   frequencyMinHeight: 40,
 }
+
+/** On a wide display, the badges of the receiver go by rows of this many, under the filter. */
+const RECEIVER_BADGES_PER_ROW = 3
+const RECEIVER_ROW_GAP = 4
 
 /** The badge of the band, under the digits of the frequency. */
 const BAND_BADGE_WIDTH = 64
@@ -295,7 +304,7 @@ function drawDisplay() {
         drawReceiverBadge(context, rect, {
           text: badgeText(control, receiverCapabilities.value, shownReceiverState.value),
           active: isActive(control, receiverCapabilities.value, shownReceiverState.value),
-          ratio: control === 'pre' ? null : levelRatio(control, receiverCapabilities.value, shownReceiverState.value),
+          ratio: !showsLevelBar(control) ? null : levelRatio(control, receiverCapabilities.value, shownReceiverState.value),
           pressed: pressedBadge.value === control,
           color: props.highlightColor,
           activeTextColor: props.highlightTextColor,
@@ -356,19 +365,27 @@ function buildDisplayLayout(
   filterNode.setMargin(Edge.Top, parameter.badgeGap)
   modeContainerNode.insertChild(filterNode, 1)
 
-  // Under the filter: noise reduction, noise blanker and preamplifier, side by side
-  const receiverRowNode = yogaEngine.Node.create(config)
-  receiverRowNode.setFlexDirection(FlexDirection.Row)
-  receiverRowNode.setMargin(Edge.Top, parameter.badgeGap)
-  modeContainerNode.insertChild(receiverRowNode, 2)
-  const receiverNodes = receiverControls.value.map((_, index) => {
-    const node = yogaEngine.Node.create(config)
-    node.setWidth(parameter.receiverBadgeWidth)
-    node.setHeight(parameter.receiverBadgeHeight)
-    if (index > 0) node.setMargin(Edge.Left, (parameter.modeWidth - parameter.receiverBadgeWidth * 3) / 2)
-    receiverRowNode.insertChild(node, index)
-    return node
-  })
+  // Under the filter: the badges of the receiver, RECEIVER_BADGES_PER_ROW side by side on each row
+  const receiverNodes: Node[] = []
+  const rowCount = Math.max(1, Math.ceil(receiverControls.value.length / RECEIVER_BADGES_PER_ROW))
+  for (let row = 0; row < rowCount; row++) {
+    const receiverRowNode = yogaEngine.Node.create(config)
+    receiverRowNode.setFlexDirection(FlexDirection.Row)
+    receiverRowNode.setMargin(Edge.Top, row === 0 ? parameter.badgeGap : RECEIVER_ROW_GAP)
+    modeContainerNode.insertChild(receiverRowNode, 2 + row)
+    const first = row * RECEIVER_BADGES_PER_ROW
+    const last = Math.min(receiverControls.value.length, first + RECEIVER_BADGES_PER_ROW)
+    for (let index = first; index < last; index++) {
+      const node = yogaEngine.Node.create(config)
+      node.setWidth(parameter.receiverBadgeWidth)
+      node.setHeight(parameter.receiverBadgeHeight)
+      if (index > first) {
+        node.setMargin(Edge.Left, (parameter.modeWidth - parameter.receiverBadgeWidth * RECEIVER_BADGES_PER_ROW) / (RECEIVER_BADGES_PER_ROW - 1))
+      }
+      receiverRowNode.insertChild(node, index - first)
+      receiverNodes.push(node)
+    }
+  }
 
   rootNode.calculateLayout(canvasWidth, canvasHeight, Direction.LTR)
 
@@ -653,7 +670,7 @@ const pressedBadge = ref<ReceiverControl | null>(null)
 let holdContextMenuUntil = 0
 
 function isReceiverControl(part: DisplayPart | null): part is ReceiverControl {
-  return part === 'nr' || part === 'nb' || part === 'pre'
+  return part !== null && (RECEIVER_CONTROLS as readonly string[]).includes(part)
 }
 
 function startLongPress(event: PointerEvent, part: ReceiverControl) {
@@ -798,8 +815,8 @@ function onReceiverSwitch(control: ReceiverControl, enabled: boolean) {
   if (control === 'nr' || control === 'nb') agentControlStore.setReceiverFunction(control, enabled)
 }
 
-function selectPreamp(gain: number) {
-  agentControlStore.setReceiverLevel('pre', gain)
+function selectDb(control: ReceiverControl, value: number) {
+  agentControlStore.setReceiverLevel(control, value)
   openMenu.value = null
 }
 
@@ -904,7 +921,7 @@ watch([receiverControls, shownReceiverState, pressedBadge], () => drawDisplay(),
     @update:model-value="onMenuToggle"
   >
     <ReceiverControlMenu
-      v-if="shownMenu === 'nr' || shownMenu === 'nb'"
+      v-if="shownMenu === 'nr' || shownMenu === 'nb' || shownMenu === 'rf' || shownMenu === 'sql'"
       :control="shownMenu"
       :switchable="hasSwitch(shownMenu, receiverCapabilities)"
       :active="isActive(shownMenu, receiverCapabilities, shownReceiverState)"
@@ -914,19 +931,19 @@ watch([receiverControls, shownReceiverState, pressedBadge], () => drawDisplay(),
       @level="(value, final) => shownMenu && onReceiverLevel(shownMenu, value, final)"
     />
     <v-list
-      v-else-if="shownMenu === 'pre'"
+      v-else-if="shownMenu === 'pre' || shownMenu === 'att'"
       density="compact"
       class="badge-menu"
-      :selected="[Math.round(shownReceiverState.levels.pre ?? 0)]"
+      :selected="[Math.round(shownReceiverState.levels[shownMenu] ?? 0)]"
     >
-      <v-list-subheader>Preamplifier</v-list-subheader>
+      <v-list-subheader>{{ controlName(shownMenu) }}</v-list-subheader>
       <v-list-item
-        v-for="gain in preampChoices(receiverCapabilities.preampDb)"
-        :key="gain"
-        :value="gain"
-        :title="gain === 0 ? 'Off' : `${gain} dB`"
+        v-for="value in dbChoices(dbValues(shownMenu, receiverCapabilities))"
+        :key="value"
+        :value="value"
+        :title="value === 0 ? 'Off' : `${value} dB`"
         color="primary"
-        @click="selectPreamp(gain)"
+        @click="selectDb(shownMenu, value)"
       />
     </v-list>
     <v-card
