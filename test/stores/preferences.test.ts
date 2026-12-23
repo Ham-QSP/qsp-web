@@ -181,8 +181,8 @@ test('nothing breaks without media devices', async () => {
 })
 
 test('a storage that cannot be read or written, and a failed listing, are only logged', async () => {
-  vi.spyOn(localStorage, 'getItem').mockImplementation(() => { throw new Error('blocked') })
-  vi.spyOn(localStorage, 'setItem').mockImplementation(() => { throw new Error('full') })
+  vi.spyOn(Storage.prototype, 'getItem').mockImplementation(() => { throw new Error('blocked') })
+  vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('full') })
   const store = await load()
   await store.start()
   await store.chooseOutput('speakers')
