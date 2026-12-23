@@ -351,13 +351,36 @@ test('the pointer tells what can be done', async () => {
   expect(canvas.style.cursor).toBe('default')
 })
 
+const shown = () => Number(texts().find((text) => /^\d+\.\d{3}\.\d{3}$/.test(text))!.replaceAll('.', ''))
+
+/** Goes on with a drag up to a frame whose frequency is held back by the throttle: only the end of the drag sends it. */
+async function heldBack() {
+  for (let frame = 0; frame < 20; frame++) {
+    vi.advanceTimersByTime(16)
+    await nextTick()
+    if (shown() !== frequencies().at(-1)) return shown()
+  }
+  throw new Error('every frame was sent')
+}
+
+test('the release sends the frequency the throttle held back', async () => {
+  await setUp()
+  const from = drag()
+  const last = await heldBack()
+  const before = frequencies().length
+  fire('pointerup', {x: from.x, y: from.y - 100})
+  expect(frequencies().slice(before)).toEqual([last])
+  expect(store.vfoState!.frequency).toBe(last)
+})
+
 test('leaving during a drag sends the last frequency and frees the context menu', async () => {
   const wrapper = await setUp()
   drag()
+  const last = await heldBack()
   const before = frequencies().length
   wrapper.unmount()
-  expect(frequencies().length).toBeGreaterThanOrEqual(before)
-  expect(store.vfoState!.frequency).toBeGreaterThan(7_100_000)
+  expect(frequencies().slice(before)).toEqual([last])
+  expect(store.vfoState!.frequency).toBe(last)
   const context = new Event('contextmenu', {cancelable: true, bubbles: true})
   document.body.dispatchEvent(context)
   expect(context.defaultPrevented).toBe(false)
