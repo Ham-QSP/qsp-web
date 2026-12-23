@@ -79,7 +79,7 @@ function getServerInfo() {
     <v-btn
       prepend-icon="mdi-account-circle"
       rounded="xl"
-      text="Log in"
+      text="Sign in"
       @click="loginClick"
     />
   </template>
