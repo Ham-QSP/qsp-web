@@ -19,7 +19,8 @@
 import {storeToRefs} from 'pinia'
 import {useAgentControlStore, type VfoMode} from '@/stores/agentControl'
 import tokens from '@ham-qsp/qsp-style/tokens.json'
-import {Align, Direction, Display, Edge, FlexDirection, Gutter, loadYoga, Wrap, type Config, type Node, type Yoga} from 'yoga-layout/load'
+import {loadYoga, type Yoga} from 'yoga-layout/load'
+import {freeLayout, layoutDisplay} from '@/rig/displayLayout'
 import {absoluteRect, hitTest, type HitBox, type Rect} from '@/rig/displayHitTest'
 import {
   barReach,
@@ -124,45 +125,6 @@ watch(() => ({...receiverState.value.levels}), (levels) => {
   }
 }, {immediate: true})
 const displayFont = tokens.font.mono
-const layoutParameter: LayoutParameter = {
-  rootMargin: 20,
-  rootPadding: 20,
-  frequencyMinHeight: 50,
-  frequencyMinWidth: 200,
-  frequencyHeight: 50,
-  frequencyFlexGrow: 1,
-  frequencyAspectRatio: 2,
-  modeContainerWidth: 130,
-  modeContainerMinHeight: 50,
-  modeContainerPadding: 10,
-  modeWidth: 110,
-  modeHeight: 26,
-  badgeGap: 8,
-  receiverBadgeWidth: 34,
-  receiverBadgeHeight: 22,
-}
-
-/**
- * Under this width (CSS pixels, as a phone held upright), the badges go in a row above the frequency, which then
- * takes the whole width.
- */
-const COMPACT_MAX_WIDTH = 600
-const compactLayoutParameter: CompactLayoutParameter = {
-  rootMargin: 8,
-  rootPadding: 12,
-  modeWidth: 72,
-  filterWidth: 110,
-  badgeHeight: 26,
-  badgeGap: 8,
-  receiverBadgeWidth: 34,
-  receiverBadgeGap: 4,
-  frequencyMinHeight: 40,
-}
-
-/** On a wide display, the badges of the receiver go by rows of this many, under the filter. */
-const RECEIVER_BADGES_PER_ROW = 3
-const RECEIVER_ROW_GAP = 4
-
 /** The badge of the band, under the digits of the frequency. */
 const BAND_BADGE_WIDTH = 64
 const BAND_BADGE_HEIGHT = 22
@@ -178,49 +140,6 @@ let hitBoxes: HitBox<DisplayPart>[] = []
 /** The badges that open a menu, and their rectangles as last drawn: a badge not shown has none. */
 type BadgePart = 'mode' | 'filter' | 'band' | ReceiverControl
 let badges: Partial<Record<BadgePart, Rect>> = {}
-
-interface LayoutParameter {
-  rootMargin: number
-  rootPadding: number
-  frequencyMinHeight: number
-  frequencyMinWidth: number
-  frequencyHeight: number
-  frequencyFlexGrow: number
-  frequencyAspectRatio: number
-  modeContainerWidth: number
-  modeContainerMinHeight: number
-  modeContainerPadding: number
-  modeWidth: number
-  modeHeight: number
-  badgeGap: number
-  receiverBadgeWidth: number
-  receiverBadgeHeight: number
-}
-
-interface CompactLayoutParameter {
-  rootMargin: number
-  rootPadding: number
-  modeWidth: number
-  filterWidth: number
-  badgeHeight: number
-  badgeGap: number
-  receiverBadgeWidth: number
-  receiverBadgeGap: number
-  frequencyMinHeight: number
-}
-
-interface DisplayLayout {
-  config: Config
-  rootNode: Node
-  frequencyNode: Node
-  modeContainerNode: Node
-  modeNode: Node
-  filterNode: Node
-  /** The badges of the receiver, in the order of receiverControls. */
-  receiverNodes: Node[]
-  /** The margin and the padding of the root, under the content. */
-  inset: number
-}
 
 function drawDisplay() {
   const element = canvas.value
@@ -251,9 +170,10 @@ function drawDisplay() {
   badges = {}
   if (!yoga) return
 
-  const displayLayout = cssWidth < COMPACT_MAX_WIDTH
-    ? buildCompactLayout(yoga, cssWidth, cssHeight, compactLayoutParameter)
-    : buildDisplayLayout(yoga, cssWidth, cssHeight, layoutParameter)
+  const displayLayout = layoutDisplay(yoga, cssWidth, cssHeight, {
+    receiverCount: receiverControls.value.length,
+    showFilter: widths.value.length > 0,
+  })
 
   try {
     const rootRect = absoluteRect(displayLayout.rootNode)
@@ -317,149 +237,7 @@ function drawDisplay() {
       fitHeight(contentBottom + displayLayout.inset)
     }
   } finally {
-    displayLayout.rootNode.freeRecursive()
-    displayLayout.config.free()
-  }
-}
-
-function buildDisplayLayout(
-  yogaEngine: Yoga,
-  canvasWidth: number,
-  canvasHeight: number,
-  parameter: LayoutParameter,
-): DisplayLayout {
-  const config = yogaEngine.Config.create()
-  config.setUseWebDefaults(false)
-
-  const rootNode = yogaEngine.Node.create(config)
-  rootNode.setWidth(canvasWidth - parameter.rootMargin * 2)
-  rootNode.setHeight(canvasHeight - parameter.rootMargin * 2)
-  rootNode.setMargin(Edge.All, parameter.rootMargin)
-  rootNode.setPadding(Edge.All, parameter.rootPadding)
-  rootNode.setFlexWrap(Wrap.Wrap)
-  rootNode.setFlexDirection(FlexDirection.Row)
-
-  const frequencyNode = yogaEngine.Node.create(config)
-  frequencyNode.setMinHeight(parameter.frequencyMinHeight)
-  frequencyNode.setMinWidth(parameter.frequencyMinWidth)
-  frequencyNode.setHeight(parameter.frequencyHeight)
-  frequencyNode.setFlexGrow(parameter.frequencyFlexGrow)
-  frequencyNode.setAspectRatio(parameter.frequencyAspectRatio)
-  rootNode.insertChild(frequencyNode, 0)
-
-  const modeContainerNode = yogaEngine.Node.create(config)
-  modeContainerNode.setWidth(parameter.modeContainerWidth)
-  modeContainerNode.setMinHeight(parameter.modeContainerMinHeight)
-  modeContainerNode.setPadding(Edge.All, parameter.modeContainerPadding)
-  rootNode.insertChild(modeContainerNode, 1)
-
-  const modeNode = yogaEngine.Node.create(config)
-  modeNode.setWidth(parameter.modeWidth)
-  modeNode.setHeight(parameter.modeHeight)
-  modeContainerNode.insertChild(modeNode, 0)
-
-  // Under the mode: the width of the receive filter
-  const filterNode = yogaEngine.Node.create(config)
-  filterNode.setWidth(parameter.modeWidth)
-  filterNode.setHeight(parameter.modeHeight)
-  filterNode.setMargin(Edge.Top, parameter.badgeGap)
-  modeContainerNode.insertChild(filterNode, 1)
-
-  // Under the filter: the badges of the receiver, RECEIVER_BADGES_PER_ROW side by side on each row
-  const receiverNodes: Node[] = []
-  const rowCount = Math.max(1, Math.ceil(receiverControls.value.length / RECEIVER_BADGES_PER_ROW))
-  for (let row = 0; row < rowCount; row++) {
-    const receiverRowNode = yogaEngine.Node.create(config)
-    receiverRowNode.setFlexDirection(FlexDirection.Row)
-    receiverRowNode.setMargin(Edge.Top, row === 0 ? parameter.badgeGap : RECEIVER_ROW_GAP)
-    modeContainerNode.insertChild(receiverRowNode, 2 + row)
-    const first = row * RECEIVER_BADGES_PER_ROW
-    const last = Math.min(receiverControls.value.length, first + RECEIVER_BADGES_PER_ROW)
-    for (let index = first; index < last; index++) {
-      const node = yogaEngine.Node.create(config)
-      node.setWidth(parameter.receiverBadgeWidth)
-      node.setHeight(parameter.receiverBadgeHeight)
-      if (index > first) {
-        node.setMargin(Edge.Left, (parameter.modeWidth - parameter.receiverBadgeWidth * RECEIVER_BADGES_PER_ROW) / (RECEIVER_BADGES_PER_ROW - 1))
-      }
-      receiverRowNode.insertChild(node, index - first)
-      receiverNodes.push(node)
-    }
-  }
-
-  rootNode.calculateLayout(canvasWidth, canvasHeight, Direction.LTR)
-
-  return {
-    config, rootNode, frequencyNode, modeContainerNode, modeNode, filterNode, receiverNodes,
-    inset: parameter.rootMargin + parameter.rootPadding,
-  }
-}
-
-/**
- * The layout of a narrow display: the badges in a row at the top, wrapping when they do not fit, and the frequency
- * under them across the whole width.
- */
-function buildCompactLayout(
-  yogaEngine: Yoga,
-  canvasWidth: number,
-  canvasHeight: number,
-  parameter: CompactLayoutParameter,
-): DisplayLayout {
-  const config = yogaEngine.Config.create()
-  config.setUseWebDefaults(false)
-
-  const rootNode = yogaEngine.Node.create(config)
-  rootNode.setWidth(canvasWidth - parameter.rootMargin * 2)
-  rootNode.setHeight(canvasHeight - parameter.rootMargin * 2)
-  rootNode.setMargin(Edge.All, parameter.rootMargin)
-  rootNode.setPadding(Edge.All, parameter.rootPadding)
-  rootNode.setFlexDirection(FlexDirection.Column)
-
-  const badgeRowNode = yogaEngine.Node.create(config)
-  badgeRowNode.setFlexDirection(FlexDirection.Row)
-  badgeRowNode.setFlexWrap(Wrap.Wrap)
-  badgeRowNode.setAlignItems(Align.Center)
-  badgeRowNode.setGap(Gutter.All, parameter.badgeGap)
-  rootNode.insertChild(badgeRowNode, 0)
-
-  const modeNode = yogaEngine.Node.create(config)
-  modeNode.setWidth(parameter.modeWidth)
-  modeNode.setHeight(parameter.badgeHeight)
-  badgeRowNode.insertChild(modeNode, 0)
-
-  // A badge not shown takes no room in the row
-  const filterNode = yogaEngine.Node.create(config)
-  filterNode.setWidth(parameter.filterWidth)
-  filterNode.setHeight(parameter.badgeHeight)
-  if (widths.value.length === 0) filterNode.setDisplay(Display.None)
-  badgeRowNode.insertChild(filterNode, 1)
-
-  // NR, NB and PRE stay together, closer to one another than to the other badges
-  const receiverGroupNode = yogaEngine.Node.create(config)
-  receiverGroupNode.setFlexDirection(FlexDirection.Row)
-  receiverGroupNode.setGap(Gutter.Column, parameter.receiverBadgeGap)
-  if (receiverControls.value.length === 0) receiverGroupNode.setDisplay(Display.None)
-  badgeRowNode.insertChild(receiverGroupNode, 2)
-  const receiverNodes = receiverControls.value.map((_, index) => {
-    const node = yogaEngine.Node.create(config)
-    node.setWidth(parameter.receiverBadgeWidth)
-    node.setHeight(parameter.badgeHeight)
-    receiverGroupNode.insertChild(node, index)
-    return node
-  })
-
-  // The frequency takes the rest of the height
-  const frequencyNode = yogaEngine.Node.create(config)
-  frequencyNode.setMinHeight(parameter.frequencyMinHeight)
-  frequencyNode.setMargin(Edge.Top, parameter.badgeGap)
-  frequencyNode.setFlexGrow(1)
-  rootNode.insertChild(frequencyNode, 1)
-
-  rootNode.calculateLayout(canvasWidth, canvasHeight, Direction.LTR)
-
-  return {
-    config, rootNode, frequencyNode, modeContainerNode: badgeRowNode, modeNode, filterNode, receiverNodes,
-    inset: parameter.rootMargin + parameter.rootPadding,
+    freeLayout(displayLayout)
   }
 }
 
