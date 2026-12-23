@@ -34,6 +34,12 @@ export interface Invitation {
   url?: string
 }
 
+/** What anyone holding the code sees before signing in. */
+export interface InvitationPreview {
+  stationQrz: string
+  createdBy: string
+}
+
 /** What a signed in user sees of the invitation addressed to them. */
 export interface InvitationDetail {
   id: string

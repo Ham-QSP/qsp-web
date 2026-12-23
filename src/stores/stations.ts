@@ -16,6 +16,7 @@
  */
 
 import {defineStore} from 'pinia'
+import axios from "axios";
 import {useAxiosStore} from "@/stores/Axios";
 import {useAgentConnectionStore} from "@/stores/AgentConnection";
 import {useAuthentStore} from "@/stores/authent";
@@ -30,7 +31,7 @@ import type {
   StationRole,
   StationUpdate
 } from "@/components/settings/station/Station";
-import type {Invitation, InvitationCreate, InvitationDetail, InvitationLimits} from "@/components/settings/station/Invitation";
+import type {Invitation, InvitationCreate, InvitationDetail, InvitationLimits, InvitationPreview} from "@/components/settings/station/Invitation";
 import type {AgentDetail} from "@/components/agent/Agent";
 
 export const useStationsStore = defineStore('stations', {
@@ -137,6 +138,12 @@ export const useStationsStore = defineStore('stations', {
     async revokeInvitation(stationId: string, invitationId: string): Promise<void> {
       await this.axiosStore.axios
         .delete(this.agentConnectionStore.signalingUrl(`/station/${stationId}/invitation/${invitationId}`));
+    },
+    /** Before sign in: no token, so no interceptor (the shared instance would ask for a login). */
+    async previewInvitation(code: string): Promise<InvitationPreview> {
+      return axios
+        .post<InvitationPreview>(this.agentConnectionStore.signalingUrl('/invitation/preview'), {code})
+        .then((response) => response.data);
     },
     async lookupInvitation(code: string): Promise<InvitationDetail> {
       return this.axiosStore.axios

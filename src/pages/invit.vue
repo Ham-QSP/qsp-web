@@ -31,7 +31,12 @@
         </v-alert>
 
         <template v-else-if="state === 'signedOut'">
-          <p class="mb-4">
+          <p v-if="preview" class="mb-4">
+            <strong>{{ preview.createdBy }}</strong> invites you to join the station
+            <strong>{{ preview.stationQrz }}</strong>.
+            Sign in, or create an account, to accept it.
+          </p>
+          <p v-else class="mb-4">
             You have been invited to join a station. Sign in, or create an account, to see the invitation and accept it.
           </p>
         </template>
@@ -72,7 +77,7 @@ import {computed, onMounted, ref, watch} from 'vue'
 import {useRouter} from 'vue-router'
 import {useAuthentStore} from '@/stores/authent'
 import {useStationsStore} from '@/stores/stations'
-import type {InvitationDetail} from '@/components/settings/station/Invitation'
+import type {InvitationDetail, InvitationPreview} from '@/components/settings/station/Invitation'
 import type {StationRole} from '@/components/settings/station/Station'
 import {clearInvitationCode, readInvitationCode} from '@/utils/invitationCode'
 
@@ -86,6 +91,7 @@ const stations = useStationsStore()
 
 const code = ref<string | null>(null)
 const detail = ref<InvitationDetail | null>(null)
+const preview = ref<InvitationPreview | null>(null)
 const state = ref<PageState>('loading')
 const busy = ref(false)
 const errorMessage = ref('')
@@ -112,7 +118,17 @@ async function load() {
   }
   if (!signedIn.value) {
     detail.value = null
+    preview.value = null
     state.value = 'signedOut'
+    try {
+      preview.value = await stations.previewInvitation(code.value)
+    } catch (error) {
+      if (status(error) === 404) {
+        forgetCode()
+        state.value = 'invalid'
+      }
+      // Any other failure: keep the generic text, the sign in still works.
+    }
     return
   }
   state.value = 'loading'

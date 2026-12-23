@@ -332,7 +332,7 @@ watch(canManage, () => loadInvitations().catch((error) => (errorMessage.value = 
       </v-btn>
     </div>
 
-    <template v-if="canManage && !loading">
+    <template v-if="canManage && !loading && invitations.length > 0">
       <v-divider class="my-4" />
       <div class="text-subtitle-1">
         Invitations
@@ -362,10 +362,6 @@ watch(canManage, () => loadInvitations().catch((error) => (errorMessage.value = 
             />
           </template>
         </v-list-item>
-        <v-list-item
-          v-if="invitations.length === 0"
-          title="No pending invitation"
-        />
       </v-list>
     </template>
 
