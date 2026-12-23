@@ -57,9 +57,8 @@ export default defineConfig({
     // https://github.com/vuetifyjs/vuetify-loader/tree/master/packages/vite-plugin#readme
     Vuetify({
       autoImport: true,
-      styles: {
-        configFile: 'src/styles/settings.scss',
-      },
+      // The virtual style modules do not survive the cache of Vitest, and the tests do not look at the styles
+      styles: process.env.VITEST ? 'none' : {configFile: 'src/styles/settings.scss'},
     }),
   ],
   define: {

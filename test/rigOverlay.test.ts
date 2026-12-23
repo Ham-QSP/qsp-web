@@ -14,7 +14,7 @@
     You should have received a copy of the GNU Affero General Public License
     along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
-import {test} from 'node:test'
+import {test} from 'vitest'
 import assert from 'node:assert/strict'
 import {agentSettingsPage, connectionSteps, isConnecting, rigOverlay, stepColor, type SubsystemView, type RigConnection} from '../src/rig/rigOverlay.ts'
 

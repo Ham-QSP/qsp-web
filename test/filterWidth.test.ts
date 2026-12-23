@@ -15,7 +15,7 @@
     along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-import {test} from 'node:test'
+import {test} from 'vitest'
 import assert from 'node:assert/strict'
 import {filterWidths, formatFilterWidth, normalFilterWidth} from '../src/rig/filterWidth.ts'
 import {bandPassPath, filterShapeRatio, ICON_HEIGHT, ICON_WIDTH} from '../src/rig/filterBadge.ts'

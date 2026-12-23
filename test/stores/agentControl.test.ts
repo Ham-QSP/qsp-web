@@ -1,0 +1,250 @@
+/*
+    Copyright (C) 2026 Florian MAZEN
+
+    This program is free software: you can redistribute it and/or modify
+    it under the terms of the GNU Affero General Public License as
+    published by the Free Software Foundation, either version 3 of the
+    License, or (at your option) any later version.
+
+    This program is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU Affero General Public License for more details.
+
+    You should have received a copy of the GNU Affero General Public License
+    along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+import {beforeEach, describe, expect, test, vi} from 'vitest'
+import {
+  AgentSubsystem,
+  RigFunction,
+  RigLevel,
+  RigVfoMode,
+  RigVfoOperation,
+  SubsystemState,
+} from '@ham-qsp/proto-files'
+import {useAgentControlStore, VfoMode} from '@/stores/agentControl'
+import {HAM_BANDS} from '@/rig/bands'
+import {useTestPinia} from '../support/app'
+import {agentBytes, fakeDataChannel, transceiverBytes} from '../support/agent'
+
+let store: ReturnType<typeof useAgentControlStore>
+let agent: ReturnType<typeof fakeDataChannel>
+
+beforeEach(() => {
+  useTestPinia()
+  store = useAgentControlStore()
+  agent = fakeDataChannel()
+  // The store warns about what it ignores: expected here, and noise in the output
+  vi.spyOn(console, 'warn').mockImplementation(() => {})
+  vi.spyOn(console, 'error').mockImplementation(() => {})
+  vi.spyOn(console, 'log').mockImplementation(() => {})
+  vi.spyOn(console, 'debug').mockImplementation(() => {})
+  store.registerDataChannel(agent.channel)
+})
+
+const receive = (message: {case: string, value: object}) => store.messageReceived(transceiverBytes(message))
+
+function capabilities(ranges: {lower: number, upper: number, modes: number[]}[]) {
+  return receive({
+    case: 'rigCapabilitiesMessage',
+    value: {
+      rigModel: 3073,
+      modelName: 'IC-7300',
+      manufacturerName: 'Icom',
+      rxFrequencyRanges: ranges.map((range) => ({
+        lowerFrequencyHz: BigInt(range.lower), upperFrequencyHz: BigInt(range.upper), modes: range.modes,
+      })),
+      levels: [{level: RigLevel.SQUELCH, readable: true, settable: true, min: 0, max: 1, step: 0.01}],
+      functions: [{function: RigFunction.NOISE_REDUCTION, readable: true, settable: true}],
+      preampDb: [10, 20],
+      attenuatorDb: [20],
+      filters: [
+        {mode: RigVfoMode.LSB, normalWidthHz: 2400, widthsHz: [1800, 2400]},
+        {mode: 999, normalWidthHz: 1, widthsHz: [1]},
+      ],
+    },
+  })
+}
+
+test('registering the channel says hello and resets the state', () => {
+  const [hello] = agent.sent()
+  expect(hello.message.case).toBe('agent')
+  expect(hello.message.value).toMatchObject({
+    agentMessage: {case: 'hello', value: {protocolVersionMajor: 1, protocolVersionMinor: 1}},
+  })
+  expect(store.vfoState).toEqual({frequency: 0, mode: 'AM', filterWidth: null})
+  expect(store.transceiverCapabilities).toBeNull()
+})
+
+test.each([
+  ['Uint8Array', (bytes: Uint8Array) => bytes],
+  ['ArrayBuffer', (bytes: Uint8Array) => bytes.slice().buffer],
+  ['Blob', (bytes: Uint8Array) => new Blob([bytes.slice()])],
+])('a frequency received as %s is shown', async (_, wrap) => {
+  await store.messageReceived(wrap(transceiverBytes({case: 'frequencyMessage', value: {frequency: 7100000n}})))
+  expect(store.vfoState?.frequency).toBe(7_100_000)
+})
+
+test('the frequency, mode and filter go to the agent', () => {
+  store.setFrequency(14_200_000)
+  expect(agent.last()).toMatchObject({case: 'frequencyMessage', value: {frequency: 14200000n}})
+  store.setMode(VfoMode.USB)
+  expect(agent.last()).toMatchObject({case: 'modeMessage', value: {mode: RigVfoMode.USB}})
+  expect(store.vfoState?.mode).toBe('USB')
+  store.setFilterWidth(2400)
+  expect(agent.last()).toMatchObject({case: 'filterMessage', value: {widthHz: 2400}})
+  expect(store.vfoState?.filterWidth).toBe(2400)
+})
+
+test('a band and the band steps go to the agent', () => {
+  store.setBand(HAM_BANDS[5])
+  expect(agent.last()).toMatchObject({case: 'bandMessage', value: {band: HAM_BANDS[5].code}})
+  store.bandUp()
+  expect(agent.last()).toMatchObject({case: 'rigVfoMessage', value: {operation: RigVfoOperation.BAND_UP}})
+  store.bandDown()
+  expect(agent.last()).toMatchObject({case: 'rigVfoMessage', value: {operation: RigVfoOperation.BAND_DOWN}})
+})
+
+test('the mode and the filter the agent reports are shown', async () => {
+  await receive({case: 'modeMessage', value: {mode: RigVfoMode.CW}})
+  await receive({case: 'filterMessage', value: {widthHz: 500}})
+  expect(store.vfoState).toMatchObject({mode: 'CW', filterWidth: 500})
+})
+
+test.each(Object.values(VfoMode))('the mode %s survives a round trip with the agent', async (mode) => {
+  store.setMode(mode)
+  const sent = agent.last().value.mode
+  store.setMode(mode === VfoMode.AM ? VfoMode.FM : VfoMode.AM)
+  await receive({case: 'modeMessage', value: {mode: sent}})
+  expect(store.vfoState?.mode).toBe(mode)
+})
+
+test.each([
+  ['nr', RigLevel.NOISE_REDUCTION], ['nb', RigLevel.NOISE_BLANKER], ['pre', RigLevel.PREAMP],
+  ['att', RigLevel.ATTENUATOR], ['rf', RigLevel.RF_GAIN], ['sql', RigLevel.SQUELCH],
+] as const)('the level of %s is sent, kept, and followed when the agent changes it', async (control, level) => {
+  store.setReceiverLevel(control, 0.5)
+  expect(agent.last()).toMatchObject({case: 'levelMessage', value: {level, value: 0.5}})
+  expect(store.receiverState.levels[control]).toBe(0.5)
+  await receive({case: 'levelMessage', value: {level, value: 0.25}})
+  expect(store.receiverState.levels[control]).toBe(0.25)
+})
+
+test.each([
+  ['nr', RigFunction.NOISE_REDUCTION], ['nb', RigFunction.NOISE_BLANKER],
+] as const)('the function %s is sent, kept, and followed when the agent changes it', async (control, rigFunction) => {
+  store.setReceiverFunction(control, true)
+  expect(agent.last()).toMatchObject({case: 'functionMessage', value: {function: rigFunction, enabled: true}})
+  expect(store.receiverState.functions[control]).toBe(true)
+  await receive({case: 'functionMessage', value: {function: rigFunction, enabled: false}})
+  expect(store.receiverState.functions[control]).toBe(false)
+})
+
+test('the capabilities are mapped, without the modes the client does not know', async () => {
+  await capabilities([{lower: 7_000_000, upper: 7_200_000, modes: [RigVfoMode.LSB, 999, RigVfoMode.CW]}])
+  expect(store.transceiverCapabilities).toMatchObject({
+    rigModel: 3073,
+    modelName: 'IC-7300',
+    manufacturerName: 'Icom',
+    rxFrequencyRanges: [{lowerFrequencyHz: 7000000n, upperFrequencyHz: 7200000n, modes: ['LSB', 'CW']}],
+    filters: [{mode: 'LSB', normalWidthHz: 2400, widthsHz: [1800, 2400]}],
+    receiver: {preampDb: [10, 20], attenuatorDb: [20], functions: {nr: {settable: true}}, levels: {sql: {max: 1}}},
+  })
+  expect(store.transceiverCapabilities?.filters).toHaveLength(1)
+})
+
+test('an unknown mode, level or function, and a text message, change nothing', async () => {
+  await receive({case: 'modeMessage', value: {mode: 999}})
+  await receive({case: 'levelMessage', value: {level: 999, value: 1}})
+  await receive({case: 'functionMessage', value: {function: 999, enabled: true}})
+  await store.messageReceived('hello')
+  expect(store.vfoState).toEqual({frequency: 0, mode: 'AM', filterWidth: null})
+  expect(store.receiverState).toEqual({levels: {}, functions: {}})
+})
+
+test('a message without a connection is ignored', async () => {
+  store.unregisterDataChannel()
+  await receive({case: 'frequencyMessage', value: {frequency: 7100000n}})
+  expect(store.vfoState).toBeNull()
+})
+
+test('a status of the agent updates the subsystems, kept after the disconnection', async () => {
+  await store.messageReceived(agentBytes({
+    case: 'status',
+    value: {subsystems: [{subsystem: AgentSubsystem.TRANSCEIVER, state: SubsystemState.ERROR, errorMessage: 'rig off'}]},
+  }))
+  expect(store.subsystems.statuses?.transceiver).toMatchObject({state: 'error', errorMessage: 'rig off'})
+  store.unregisterDataChannel()
+  expect(store.subsystems.statuses?.transceiver.state).toBe('error')
+})
+
+describe.each([
+  ['the channel is closed', () => store.registerDataChannel(Object.assign(agent.channel, {readyState: 'closed'}))],
+  ['the channel is gone', () => store.unregisterDataChannel()],
+])('when %s', (_, close) => {
+  test.each([
+    ['setFrequency', () => store.setFrequency(1)],
+    ['setMode', () => store.setMode(VfoMode.USB)],
+    ['setFilterWidth', () => store.setFilterWidth(1)],
+    ['setReceiverLevel', () => store.setReceiverLevel('sql', 1)],
+    ['setReceiverFunction', () => store.setReceiverFunction('nr', true)],
+    ['setBand', () => store.setBand(HAM_BANDS[0])],
+    ['bandUp', () => store.bandUp()],
+  ])('%s sends nothing and shows nothing', (_, command) => {
+    close()
+    const before = agent.sent().length
+    command()
+    expect(agent.sent()).toHaveLength(before)
+    expect(store.vfoState?.mode ?? 'AM').toBe('AM')
+    expect(store.receiverState).toEqual({levels: {}, functions: {}})
+  })
+})
+
+test('the next mode goes round the modes of the range', async () => {
+  await capabilities([
+    {lower: 7_000_000, upper: 7_200_000, modes: [RigVfoMode.LSB, RigVfoMode.CW]},
+    {lower: 14_000_000, upper: 14_350_000, modes: [RigVfoMode.USB, RigVfoMode.CW]},
+  ])
+  store.vfoState!.frequency = 7_100_000
+  store.selectNextMode()
+  expect(store.vfoState?.mode).toBe('LSB') // AM is not one of them: the first
+  store.selectNextMode()
+  expect(store.vfoState?.mode).toBe('CW')
+  store.selectNextMode()
+  expect(store.vfoState?.mode).toBe('LSB')
+})
+
+test('outside the ranges, or without them, the modes offered are those that can be', async () => {
+  expect(store.selectableModesForCurrentFrequency()).toEqual(Object.values(VfoMode))
+  await capabilities([
+    {lower: 7_000_000, upper: 7_200_000, modes: [RigVfoMode.LSB, RigVfoMode.CW]},
+    {lower: 14_000_000, upper: 14_350_000, modes: [RigVfoMode.USB, RigVfoMode.CW]},
+  ])
+  store.vfoState!.frequency = 1_000
+  expect(store.selectableModesForCurrentFrequency()).toEqual(['LSB', 'CW', 'USB'])
+  await capabilities([])
+  expect(store.selectableModesForCurrentFrequency()).toEqual(Object.values(VfoMode))
+})
+
+test('increasing the frequency sends it and shows it', () => {
+  store.vfoState!.frequency = 7_100_000
+  store.increaseFrequency(1000)
+  expect(agent.last()).toMatchObject({case: 'frequencyMessage', value: {frequency: 7101000n}})
+  expect(store.vfoState?.frequency).toBe(7_101_000)
+})
+
+test('without a connection the frequency and the mode are not stepped', () => {
+  store.unregisterDataChannel()
+  store.increaseFrequency(1000)
+  store.selectNextMode()
+  expect(agent.sent()).toHaveLength(1) // the hello only
+  expect(store.vfoState).toBeNull()
+})
+
+// Known defect: -1000 cannot be encoded as uint64, and the action throws
+test.fails('stepping down before the frequency is known does nothing', () => {
+  store.increaseFrequency(-1000)
+  expect(agent.sent()).toHaveLength(1) // the hello only
+})

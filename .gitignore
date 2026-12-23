@@ -29,5 +29,5 @@ packages/qsp-style/target
 packages/qsp-style/.flattened-pom.xml
 
 # Coverage and Sonar scanner output
-lcov.info
+coverage/
 .scannerwork/

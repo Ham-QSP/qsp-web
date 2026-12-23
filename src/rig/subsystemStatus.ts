@@ -34,8 +34,7 @@ export interface AgentSubsystems {
 }
 
 /**
- * A `SubsystemStatus` of the agent status message (qsp.trxcontrol.v1), its enums as their numbers: the generated
- * enums cannot be loaded by node --test.
+ * A `SubsystemStatus` of the agent status message (qsp.trxcontrol.v1), its enums as their numbers.
  */
 export interface SubsystemStatusMessage {
   subsystem: number
