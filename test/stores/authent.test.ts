@@ -239,18 +239,32 @@ test('a missing prefix or portal URL is said', () => {
   expect(() => store.endSessionUrl()).toThrow('Portal URL is not configured')
 })
 
-// Known defect: the refresh rejects and the user still looks signed in
-test.fails('a refused refresh signs the user out', async () => {
+test.each([400, 401])('a refresh refused with %i signs the user out', async (status) => {
   store.handleSuccessTokenResponseAcquisition(tokenResponse({exp: 1}))
-  vi.spyOn(axios, 'post').mockRejectedValue(new Error('400'))
+  vi.spyOn(axios, 'post').mockRejectedValue({response: {status}})
   expect(await store.acquireOrRefreshToken()).toBeNull()
   expect(store.isAuthenticated()).toBe(false)
+  expect(localStorage.getItem('tokenResponse')).toBeNull()
 })
 
-// Known defect: each request refreshes on its own
-test.fails('two requests at once refresh the token once', async () => {
+test.each([
+  ['without the server', new Error('Network Error')],
+  ['on an error of the server', {response: {status: 503}}],
+])('a refresh that fails %s keeps the user signed in, and is tried again', async (_, failure) => {
   store.handleSuccessTokenResponseAcquisition(tokenResponse({exp: 1}))
-  const post = answer(tokenResponse())
-  await Promise.all([store.acquireOrRefreshToken(), store.acquireOrRefreshToken()])
+  const post = vi.spyOn(axios, 'post').mockRejectedValueOnce(failure)
+  await expect(store.acquireOrRefreshToken()).rejects.toBe(failure)
+  expect(store.isAuthenticated()).toBe(true)
+  const fresh = tokenResponse()
+  post.mockResolvedValueOnce({data: fresh})
+  expect(await store.acquireOrRefreshToken()).toBe(fresh.access_token)
+})
+
+test('two requests at once refresh the token once', async () => {
+  store.handleSuccessTokenResponseAcquisition(tokenResponse({exp: 1}))
+  const fresh = tokenResponse()
+  const post = answer(fresh)
+  expect(await Promise.all([store.acquireOrRefreshToken(), store.acquireOrRefreshToken()]))
+    .toEqual([fresh.access_token, fresh.access_token])
   expect(post).toHaveBeenCalledTimes(1)
 })
