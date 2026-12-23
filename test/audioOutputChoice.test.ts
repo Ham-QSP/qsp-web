@@ -15,7 +15,7 @@
     along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-import {test} from 'node:test'
+import {test} from 'vitest'
 import assert from 'node:assert/strict'
 import {
   mergeKnownOutputs, outputLabel, parseStoredPreferences, pickOutput, presentOutputs, recordChoice,

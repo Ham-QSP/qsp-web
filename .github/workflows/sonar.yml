@@ -46,12 +46,7 @@ jobs:
           NODE_AUTH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
       - name: Run tests with coverage
-        run: >
-          node --test --experimental-test-coverage
-          --test-coverage-include='src/**'
-          --test-reporter=spec --test-reporter-destination=stdout
-          --test-reporter=lcov --test-reporter-destination=lcov.info
-          test/*.test.ts
+        run: yarn test --coverage
 
       # A pull request from a fork or from Dependabot has no access to the Sonar token
       - name: SonarCloud scan

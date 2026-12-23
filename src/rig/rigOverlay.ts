@@ -26,7 +26,7 @@ export interface SubsystemView {
 
 /** Where the connection to the agent is, from the stores. */
 export interface RigConnection {
-  /** A value of `ConnectionState` (components/agent/Signaling.ts), an enum that node --test cannot load. */
+  /** A value of `ConnectionState` (components/agent/Signaling.ts). */
   state: string
   agentName: string | null
   /** The answer of the agent came back through the signaling server. */

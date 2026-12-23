@@ -15,7 +15,7 @@
     along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-import {test} from 'node:test'
+import {test} from 'vitest'
 import assert from 'node:assert/strict'
 import {readFileSync} from 'node:fs'
 import * as proto from '@ham-qsp/proto-files'
@@ -33,7 +33,7 @@ test('every case the store names exists in a oneof of the protocol', () => {
   }
   assert.ok(known.has('transceiver'), 'the oneofs of the protocol were found')
 
-  const source = readFileSync(new URL('../src/stores/agentControl.ts', import.meta.url), 'utf8')
+  const source = readFileSync('src/stores/agentControl.ts', 'utf8')
   const used = [...source.matchAll(/(?:case: |\.case === )"(\w+)"/g)].map((match) => match[1])
   assert.ok(used.length > 5, 'the cases of the store were found')
   const unknown = used.filter((name) => !known.has(name))
