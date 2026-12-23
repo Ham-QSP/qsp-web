@@ -25,3 +25,7 @@ Object.assign(globalThis, {
 // Vue leaves the objects of the browser as they are in a state, and tells them by their tag. Without it, the
 // AbortController of happy-dom is wrapped in a reactive proxy, and a store no longer recognises its own
 Object.defineProperty(AbortController.prototype, Symbol.toStringTag, {value: 'AbortController', configurable: true})
+
+// happy-dom does not lay anything out. Vuetify asks what is under a menu opened at a point, a moment after: without
+// an answer the error comes after the test, and fails the run only when the machine is slow enough
+document.elementsFromPoint = () => []
