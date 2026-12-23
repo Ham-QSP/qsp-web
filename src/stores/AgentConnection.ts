@@ -69,31 +69,37 @@ export const useAgentConnectionStore = defineStore('agentConnection', {
         ],
       });
       this.peerConnection = pc;
+      // A connection left for another one, or closed, still answers: nothing of it applies to the new one
+      const current = () => this.peerConnection === pc;
 
       const dataChannel = pc.createDataChannel("qsp-control");
       dataChannel.onopen = () => {
+        if (!current()) return;
         console.debug("Data channel open");
         this.agentControlStore.registerDataChannel(dataChannel);
       };
       // A message that cannot be read is logged, not left as an unhandled rejection
       dataChannel.onmessage = (event) => {
+        if (!current()) return;
         this.agentControlStore.messageReceived(event.data)
           .then(() => {
             // The transceiver cannot be opened: nothing to do on the connection, close it and keep the cause
-            if (this.peerConnection === pc && transceiverFailed(this.agentControlStore.subsystems)) this.failConnection(pc);
+            if (current() && transceiverFailed(this.agentControlStore.subsystems)) this.failConnection(pc);
           })
           .catch((error) => console.error("Failed to handle an agent control message", error));
       }
       dataChannel.onclose = () => {
+        if (!current()) return;
         this.agentControlStore.unregisterDataChannel();
       }
 
       pc.ontrack = (event) => {
+        if (!current()) return;
         // The track exists as soon as the answer is applied; it is unmuted when audio comes in
         const track = event.track;
         if (!track.muted) this.agentConnectionState.progress.audioFlowing = true;
         track.addEventListener('unmute', () => {
-          if (this.peerConnection === pc) this.agentConnectionState.progress.audioFlowing = true;
+          if (current()) this.agentConnectionState.progress.audioFlowing = true;
         });
         const el: HTMLAudioElement = <HTMLAudioElement>document.createElement(event.track.kind);
         el.srcObject = event.streams[0];
@@ -107,7 +113,7 @@ export const useAgentConnectionStore = defineStore('agentConnection', {
       pc.oniceconnectionstatechange = () => console.log(pc.iceConnectionState);
       // Connected once the browser and the agent reach each other, not when the answer comes back
       pc.onconnectionstatechange = () => {
-        if (this.peerConnection !== pc) return;
+        if (!current()) return;
         if (pc.connectionState === "connected") {
           if (!this.agentConnectionState.progress.sessionEstablished) this.watchTransceiverAnswer(pc);
           this.agentConnectionState.progress.sessionEstablished = true;
@@ -117,7 +123,7 @@ export const useAgentConnectionStore = defineStore('agentConnection', {
         }
       };
       pc.onicecandidate = (event) => {
-        if (event.candidate === null) {
+        if (event.candidate === null && current()) {
           this.changeConnectionState(ConnectionState.SIGNALING);
 
           const signalCommand = {
@@ -127,6 +133,7 @@ export const useAgentConnectionStore = defineStore('agentConnection', {
           const signalResponse = this.axiosStore.axios.post(this.signalingUrl("/client/signal"), signalCommand);
           signalResponse
             .then((response) => {
+              if (!current()) return;
               this.agentConnectionState.progress.signaled = true;
               this.changeConnectionState(ConnectionState.SESSION_EXCHANGE)
               pc.setRemoteDescription(
@@ -139,11 +146,13 @@ export const useAgentConnectionStore = defineStore('agentConnection', {
                 )
                 .catch((error) => {
                   console.error(error);
+                  if (!current()) return;
                   this.changeConnectionState(ConnectionState.FAILED);
                 });
             })
             .catch((error) => {
               console.error(error);
+              if (!current()) return;
               this.changeConnectionState(ConnectionState.FAILED);
             });
         }

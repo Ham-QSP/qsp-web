@@ -101,6 +101,57 @@ test('the events of an earlier connection are ignored', () => {
   expect(store.agentConnectionState).toMatchObject({state: 'INIT', agent: {id: 'session-2'}})
 })
 
+/** Connects to an agent, asks its answer, then goes to another agent before the answer comes. */
+async function leaveWhileSignaling() {
+  let settle!: {answer: () => void, refuse: () => void}
+  post.mockImplementationOnce(() => new Promise((resolve, reject) => {
+    settle = {answer: () => resolve({data: {serverSdp: 'late-sdp'}}), refuse: () => reject(new Error('504'))}
+  }))
+  store.connectToAgent(agent)
+  const earlier = connection()
+  await earlier.offered()
+  earlier.gatheringDone()
+  store.disconnectFromAgent()
+  store.connectToAgent(other)
+  return {earlier, settle}
+}
+
+test.each(['answer', 'refuse'] as const)('a late %s of the signaling does not change the new connection', async (how) => {
+  const {earlier, settle} = await leaveWhileSignaling()
+  settle[how]()
+  await new Promise((resolve) => setTimeout(resolve))
+  expect(store.agentConnectionState).toMatchObject({state: 'INIT', progress: {signaled: false}})
+  expect(earlier.remoteDescription).toBeNull()
+})
+
+test('the late events of an earlier connection leave the new one alone', async () => {
+  const control = useAgentControlStore()
+  const {earlier} = await leaveWhileSignaling()
+  const channel = {readyState: 'open', send: vi.fn()} as unknown as RTCDataChannel
+  connection().dataChannel = channel
+  earlier.dataChannel.onopen!(new Event('open'))
+  expect(control.vfoState).toBeNull()
+  earlier.receiveTrack(false)
+  expect(tracks()).toHaveLength(0)
+  expect(store.agentConnectionState.progress.audioFlowing).toBe(false)
+  control.registerDataChannel(channel)
+  earlier.dataChannel.onmessage!({data: transceiverBytes({case: 'frequencyMessage', value: {frequency: 7100000n}})} as MessageEvent)
+  earlier.dataChannel.onclose!(new Event('close'))
+  await new Promise((resolve) => setTimeout(resolve))
+  expect(control.vfoState?.frequency).toBe(0)
+})
+
+test('an earlier gathering that ends late asks nothing', async () => {
+  store.connectToAgent(agent)
+  const earlier = connection()
+  await earlier.offered()
+  store.disconnectFromAgent()
+  store.connectToAgent(other)
+  earlier.gatheringDone()
+  expect(post).not.toHaveBeenCalled()
+  expect(store.agentConnectionState.state).toBe('INIT')
+})
+
 test('the data channel gives the control of the rig, and takes it back', async () => {
   const control = useAgentControlStore()
   store.connectToAgent(agent)
