@@ -16,6 +16,7 @@
  */
 
 import {defineStore} from 'pinia'
+import axios from "axios";
 import {useAxiosStore} from "@/stores/Axios";
 import {useAgentConnectionStore} from "@/stores/AgentConnection";
 import {useAuthentStore} from "@/stores/authent";
@@ -30,6 +31,7 @@ import type {
   StationRole,
   StationUpdate
 } from "@/components/settings/station/Station";
+import type {Invitation, InvitationCreate, InvitationDetail, InvitationLimits, InvitationPreview} from "@/components/settings/station/Invitation";
 import type {AgentDetail} from "@/components/agent/Agent";
 
 export const useStationsStore = defineStore('stations', {
@@ -117,6 +119,59 @@ export const useStationsStore = defineStore('stations', {
     async deleteStationAgent(stationId: string, agentId: string): Promise<void> {
       await this.axiosStore.axios
         .delete(this.agentConnectionStore.signalingUrl(`/station/${stationId}/agent/${agentId}`));
+    },
+    async getInvitationLimits(stationId: string): Promise<InvitationLimits> {
+      return this.axiosStore.axios
+        .get<InvitationLimits>(this.agentConnectionStore.signalingUrl(`/station/${stationId}/invitation/limits`))
+        .then((response) => response.data);
+    },
+    async getInvitations(stationId: string): Promise<Invitation[]> {
+      return this.axiosStore.axios
+        .get<Invitation[]>(this.agentConnectionStore.signalingUrl(`/station/${stationId}/invitation`))
+        .then((response) => response.data);
+    },
+    async createInvitation(stationId: string, request: InvitationCreate): Promise<Invitation> {
+      return this.axiosStore.axios
+        .post<Invitation>(this.agentConnectionStore.signalingUrl(`/station/${stationId}/invitation`), request)
+        .then((response) => response.data);
+    },
+    async revokeInvitation(stationId: string, invitationId: string): Promise<void> {
+      await this.axiosStore.axios
+        .delete(this.agentConnectionStore.signalingUrl(`/station/${stationId}/invitation/${invitationId}`));
+    },
+    /** Before sign in: no token, so no interceptor (the shared instance would ask for a login). */
+    async previewInvitation(code: string): Promise<InvitationPreview> {
+      return axios
+        .post<InvitationPreview>(this.agentConnectionStore.signalingUrl('/invitation/preview'), {code})
+        .then((response) => response.data);
+    },
+    async lookupInvitation(code: string): Promise<InvitationDetail> {
+      return this.axiosStore.axios
+        .post<InvitationDetail>(this.agentConnectionStore.signalingUrl('/invitation/lookup'), {code})
+        .then((response) => response.data);
+    },
+    async acceptInvitation(code: string): Promise<Station> {
+      return this.axiosStore.axios
+        .post<Station>(this.agentConnectionStore.signalingUrl('/invitation/accept'), {code})
+        .then((response) => response.data);
+    },
+    async declineInvitation(code: string): Promise<void> {
+      await this.axiosStore.axios
+        .post(this.agentConnectionStore.signalingUrl('/invitation/decline'), {code});
+    },
+    async getPendingInvitations(): Promise<InvitationDetail[]> {
+      return this.axiosStore.axios
+        .get<InvitationDetail[]>(this.agentConnectionStore.signalingUrl('/invitation/@me'))
+        .then((response) => response.data);
+    },
+    async acceptPending(id: string): Promise<Station> {
+      return this.axiosStore.axios
+        .post<Station>(this.agentConnectionStore.signalingUrl(`/invitation/${id}/accept`))
+        .then((response) => response.data);
+    },
+    async declinePending(id: string): Promise<void> {
+      await this.axiosStore.axios
+        .post(this.agentConnectionStore.signalingUrl(`/invitation/${id}/decline`));
     },
   },
 })

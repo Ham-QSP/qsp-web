@@ -30,6 +30,13 @@ declare module 'vue-router/auto-routes' {
       Record<never, never>,
       | never
     >,
+    '/invit': RouteRecordInfo<
+      '/invit',
+      '/invit',
+      Record<never, never>,
+      Record<never, never>,
+      | never
+    >,
     '/rig': RouteRecordInfo<
       '/rig',
       '/rig',
@@ -149,6 +156,12 @@ declare module 'vue-router/auto-routes' {
     'src/pages/index.vue': {
       routes:
         | '/'
+      views:
+        | never
+    }
+    'src/pages/invit.vue': {
+      routes:
+        | '/invit'
       views:
         | never
     }

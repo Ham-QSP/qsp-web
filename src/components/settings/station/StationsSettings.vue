@@ -19,6 +19,7 @@
 import {useAuthentStore} from '@/stores/authent'
 import {useStationsStore} from '@/stores/stations'
 import {hasOwnStation, opensCreatedStation, type Station, stationErrorText} from '@/components/settings/station/Station'
+import PendingInvitations from '@/components/settings/station/PendingInvitations.vue'
 import StationCreateDialog from '@/components/settings/station/StationCreateDialog.vue'
 
 const authentStore = useAuthentStore()
@@ -96,6 +97,7 @@ onMounted(loadStations)
         :text="createdMessage"
         @click:close="createdMessage = ''"
       />
+      <PendingInvitations @accepted="loadStations" />
       <v-list lines="two">
         <v-list-item
           v-for="station in stationList"
