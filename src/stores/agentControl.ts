@@ -527,6 +527,10 @@ export const useAgentControlStore = defineStore('agentControl', {
         return;
       }
       const newFrequency = Number(this.vfoState.frequency + increment);
+      // 0 until the agent has told the frequency: there is nothing to step from
+      if (!this.vfoState.frequency || newFrequency <= 0) {
+        return;
+      }
       this.setFrequency(newFrequency);
       this.vfoState.frequency = newFrequency;
     },
