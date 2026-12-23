@@ -34,10 +34,10 @@
           <p v-if="preview" class="mb-4">
             <strong>{{ preview.createdBy }}</strong> invites you to join the station
             <strong>{{ preview.stationQrz }}</strong>.
-            Sign in, or create an account, to accept it.
+            Sign in, or sign up, to accept it.
           </p>
           <p v-else class="mb-4">
-            You have been invited to join a station. Sign in, or create an account, to see the invitation and accept it.
+            You have been invited to join a station. Sign in, or sign up, to see the invitation and accept it.
           </p>
         </template>
 
@@ -58,8 +58,19 @@
       </v-card-text>
 
       <v-card-actions v-if="state === 'signedOut'">
-        <v-btn variant="text" @click="authent.login()">Sign in</v-btn>
-        <v-btn color="primary" variant="flat" @click="authent.login('create', code ?? undefined)">Create account</v-btn>
+        <v-btn
+          color="primary"
+          variant="flat"
+          @click="authent.login()"
+        >
+          Sign in
+        </v-btn>
+        <v-btn
+          variant="outlined"
+          @click="authent.login('create', code ?? undefined)"
+        >
+          Sign up
+        </v-btn>
       </v-card-actions>
       <v-card-actions v-else-if="state === 'ready'">
         <v-btn variant="text" :disabled="busy" @click="decline">Decline</v-btn>
