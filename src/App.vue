@@ -40,10 +40,12 @@
         <!-- Signed in, the docs are in the main menu -->
         <template v-if="!authentStore.isAuthenticated()">
           <DocsButton />
-          <v-divider vertical />
+          <v-divider
+            v-if="!xs"
+            vertical
+          />
         </template>
         <AgentButton />
-        <v-divider vertical />
         <LoginButton />
       </template>
     </v-app-bar>
@@ -74,7 +76,7 @@ watch(() => authentStore.isAuthenticated(), (authenticated) => {
   else onlineAgentsStore.stop()
 }, {immediate: true})
 
-const {mdAndUp} = useDisplay()
+const {xs, mdAndUp} = useDisplay()
 const displayStore = useDisplayStore()
 /** The main menu open over the page, below md: not kept, unlike the width of the menu from md. */
 const menuOpen = ref(false)
@@ -101,6 +103,11 @@ onUnmounted(() => {
 <style lang="sass">
 .v-app-bar .v-btn, .v-app-bar .v-divider
   margin-left: 10px
+
+// The bar of a phone is narrow: Vuetify's sm starts at 600 px
+@media (max-width: 599.98px)
+  .v-app-bar .v-btn
+    margin-left: 4px
 
 .v-divider
   color: rgb(var(--v-border-color))

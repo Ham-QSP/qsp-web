@@ -18,38 +18,18 @@
 import {beforeEach, expect, test, vi} from 'vitest'
 import {DOMWrapper, flushPromises} from '@vue/test-utils'
 import type {Pinia} from 'pinia'
-import App from '@/App.vue'
 import {useAuthentStore} from '@/stores/authent'
 import {useDisplayStore} from '@/stores/display'
-import {useOnlineAgentsStore} from '@/stores/onlineAgents'
-import {usePreferencesStore} from '@/stores/preferences'
-import {element, mountApp, setWidth, useTestPinia} from '../support/app'
-import {tokenResponse} from '../support/jwt'
-
-const COMPUTER = 1024
-const PHONE = 390
+import {element} from '../support/app'
+import {COMPUTER, openApp, PHONE, resize, useSignedInPinia} from '../support/shell'
 
 let pinia: Pinia
 
 beforeEach(() => {
-  localStorage.clear()
-  for (const name of ['log', 'debug'] as const) vi.spyOn(console, name).mockImplementation(() => {})
-  pinia = useTestPinia({rolePermissions: {ADMIN: ['administrate']}})
-  useAuthentStore().handleSuccessTokenResponseAcquisition(tokenResponse())
-  vi.spyOn(useOnlineAgentsStore(), 'start').mockImplementation(() => {})
-  vi.spyOn(useOnlineAgentsStore(), 'refresh').mockResolvedValue()
-  vi.spyOn(usePreferencesStore(), 'start').mockResolvedValue()
+  pinia = useSignedInPinia()
 })
 
-async function open(width = COMPUTER) {
-  setWidth(width)
-  return mountApp(App, {pinia})
-}
-
-async function resize(width: number) {
-  setWidth(width)
-  await flushPromises()
-}
+const open = (width = COMPUTER) => openApp(pinia, width)
 
 const menuButton = () => document.body.querySelector<HTMLElement>('[aria-label="Main menu"]')
 const drawer = () => document.body.querySelector<HTMLElement>('.v-navigation-drawer')
