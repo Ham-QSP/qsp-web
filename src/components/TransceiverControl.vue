@@ -34,7 +34,6 @@ import {
   type DragState,
   type FrequencyLimits,
   frequencyLimits,
-  horizontalSpanForMode,
 } from '@/rig/frequencyDrag'
 import FrequencySlider from '@/components/rig/FrequencySlider.vue'
 import FilterIcon from '@/components/rig/FilterIcon.vue'
@@ -353,7 +352,6 @@ const sliderSpeed = computed(() => {
   if (!slider.value || slider.value.axis === 'horizontal') return null
   return dragSpeed(slider.value.dy, mode.value)
 })
-const sliderSpan = computed(() => horizontalSpanForMode(mode.value).span)
 
 function onPointerDown(event: PointerEvent) {
   const part = partAt(event)
@@ -365,9 +363,10 @@ function onPointerDown(event: PointerEvent) {
   if (event.pointerType === 'mouse' && event.button !== 0) return
 
   event.preventDefault()
-  canvas.value?.setPointerCapture(event.pointerId)
+  const display = canvas.value!
+  display.setPointerCapture(event.pointerId)
   const start = vfoState.value.frequency
-  const reach = barReach(event.clientX, window.innerWidth)
+  const reach = barReach(event.clientX, display.getBoundingClientRect())
   drag = {
     pointerId: event.pointerId,
     originX: event.clientX,
@@ -686,7 +685,7 @@ watch([receiverControls, shownReceiverState, pressedBadge], () => drawDisplay(),
     v-if="slider"
     v-bind="slider"
     :speed="sliderSpeed"
-    :span="sliderSpan"
+    :mode="mode"
     :color="highlightColor"
     :text-color="highlightTextColor"
     :track-color="secondaryTextColor"

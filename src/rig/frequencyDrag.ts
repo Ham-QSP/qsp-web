@@ -192,55 +192,45 @@ export function dragAxis(current: DragAxis, axisMode: DragAxisMode, dx: number, 
   return Math.abs(dx) > Math.abs(dy) ? 'horizontal' : 'vertical'
 }
 
-/** The offset of the horizontal bar at its ends, and the value it is rounded to, by kind of mode. */
-export interface HorizontalSpan {
-  span: number
-  step: number
-}
-
-const NARROW_SPAN: HorizontalSpan = {span: 5_000, step: 10}
-const AM_SPAN: HorizontalSpan = {span: 20_000, step: 100}
-const FM_SPAN: HorizontalSpan = {span: 100_000, step: 12_500}
-const WIDE_FM_SPAN: HorizontalSpan = {span: 200_000, step: 10_000}
-
-export function horizontalSpanForMode(mode: string): HorizontalSpan {
-  if (mode === 'WFM') return WIDE_FM_SPAN
-  if (FM_MODES.has(mode)) return FM_SPAN
-  if (AM_MODES.has(mode)) return AM_SPAN
-  return NARROW_SPAN
-}
-
 /** The length of the bar on each side of the point of the press, in CSS pixels. */
 export interface BarReach {
   left: number
   right: number
 }
 
-const MAX_REACH = 150
-const MIN_REACH = 60
-const SCREEN_MARGIN = 16
+/** The offset of the horizontal bar for each pixel past the dead zone, and the value it is rounded to, in Hz. */
+export interface HorizontalRate {
+  perPixel: number
+  step: number
+}
 
-/**
- * The length of the bar on each side: up to the edge of the screen, so that a press near an edge still reaches the
- * whole offset on that side, with a shorter bar.
- */
-export function barReach(pressX: number, screenWidth: number): BarReach {
-  const side = (room: number) => Math.max(MIN_REACH, Math.min(MAX_REACH, room - SCREEN_MARGIN))
-  return {left: side(pressX), right: side(screenWidth - pressX)}
+const NARROW_RATE: HorizontalRate = {perPixel: 10, step: 10}
+const AM_RATE: HorizontalRate = {perPixel: 100, step: 100}
+const FM_RATE: HorizontalRate = {perPixel: 500, step: 12_500}
+const WIDE_FM_RATE: HorizontalRate = {perPixel: 1_000, step: 10_000}
+
+export function horizontalRateForMode(mode: string): HorizontalRate {
+  if (mode === 'WFM') return WIDE_FM_RATE
+  if (FM_MODES.has(mode)) return FM_RATE
+  if (AM_MODES.has(mode)) return AM_RATE
+  return NARROW_RATE
+}
+
+/** The length of the bar on each side: up to each edge of the display. */
+export function barReach(pressX: number, display: {left: number, right: number}): BarReach {
+  return {left: Math.max(0, pressX - display.left), right: Math.max(0, display.right - pressX)}
 }
 
 /**
- * The offset in Hz for a horizontal distance from the point of the press, positive to the right. Progressive, fine
- * near the center and coarse at the ends; past the end of the bar it stays at the end.
+ * The offset in Hz for a horizontal distance from the point of the press, positive to the right. Linear, faster in the
+ * wider modes; past the end of the bar it stays at the end.
  */
 export function horizontalOffset(dx: number, reach: BarReach, mode: string): number {
-  const {span, step} = horizontalSpanForMode(mode)
-  const length = (dx > 0 ? reach.right : reach.left) - DEAD_ZONE
-  const distance = Math.max(0, Math.abs(dx) - DEAD_ZONE)
-  if (distance === 0 || length <= 0) return 0
-  const ratio = Math.min(1, distance / length)
-  const offset = Math.round(span * ratio * ratio / step) * step
-  return dx > 0 ? offset : -offset
+  const {perPixel, step} = horizontalRateForMode(mode)
+  const length = dx > 0 ? reach.right : reach.left
+  const distance = Math.max(0, Math.min(Math.abs(dx), length) - DEAD_ZONE)
+  const offset = Math.round(distance * perPixel / step) * step
+  return dx < 0 && offset !== 0 ? -offset : offset
 }
 
 /** A frequency within the limits, when there are some. */
