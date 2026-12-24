@@ -24,6 +24,7 @@ import {useAgentControlStore} from '@/stores/agentControl'
 import {useAuthentStore} from '@/stores/authent'
 import {useOnlineAgentsStore} from '@/stores/onlineAgents'
 import {button} from '../support/app'
+import {tokenResponse} from '../support/jwt'
 import {COMPUTER, openApp, PHONE, resize, useSignedInPinia} from '../support/shell'
 
 let pinia: Pinia
@@ -127,6 +128,20 @@ test('signed out, opening the radio menu asks nothing to the server', async () =
   await flushPromises()
   expect(button('Disconnect').exists()).toBe(true)
   expect(useOnlineAgentsStore().refresh).not.toHaveBeenCalled()
+})
+
+test('the radio menu left open does not come back open with the button', async () => {
+  await open()
+  await new DOMWrapper(radioButton()!).trigger('click')
+  await flushPromises()
+  const expanded = () => radioButton()!.getAttribute('aria-expanded')
+  expect(expanded()).toBe('true')
+  await useAuthentStore().logout()
+  await flushPromises()
+  expect(radioButton()).toBeNull()
+  useAuthentStore().handleSuccessTokenResponseAcquisition(tokenResponse())
+  await flushPromises()
+  expect(expanded()).toBe('false')
 })
 
 test('the bar has no dividers on a phone', async () => {

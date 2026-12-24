@@ -44,6 +44,11 @@ const {xs} = useDisplay()
 const shown = computed(() => authentStore.isAuthenticated()
   || agentConnectionState.value.state !== ConnectionState.NOT_CONNECTED)
 
+// A menu left open would pop open when the button comes back
+watch(shown, (value) => {
+  if (!value) menu.value = false
+})
+
 /** The name of the radio of the connection, null without one. */
 const radioName = computed(() => agentConnectionState.value.state === ConnectionState.NOT_CONNECTED
   ? null
