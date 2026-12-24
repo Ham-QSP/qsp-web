@@ -16,12 +16,14 @@
 -->
 
 <template>
-  <!-- From md, a rail on the side of the page that widens. Below, a menu that opens over the page -->
+  <!-- From md, a rail on the side of the page that widens. Below, a menu that opens over the page.
+       Touchless: a swipe from the left edge, or a drag on the rig display, must not open it -->
   <v-navigation-drawer
     :model-value="mdAndUp || open"
     :permanent="mdAndUp"
     :rail="rail"
     :temporary="!mdAndUp"
+    touchless
     @update:model-value="overlayChanged"
   >
     <v-list nav>

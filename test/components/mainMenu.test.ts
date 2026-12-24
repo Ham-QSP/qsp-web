@@ -21,6 +21,7 @@ import type {Pinia} from 'pinia'
 import {useAuthentStore} from '@/stores/authent'
 import {useDisplayStore} from '@/stores/display'
 import {element} from '../support/app'
+import {tokenResponse} from '../support/jwt'
 import {COMPUTER, openApp, PHONE, resize, useSignedInPinia} from '../support/shell'
 
 let pinia: Pinia
@@ -89,6 +90,32 @@ test('on a phone the choice of the page shown closes the menu too', async () => 
   await router.push('/rig')
   await clickMenuButton()
   await click(entry('Rig'))
+  expect(drawerHas('active')).toBe(false)
+})
+
+/** A finger that goes from the left edge of the screen to the middle of it. */
+async function swipeFromLeftEdge() {
+  for (const [type, clientX] of [['touchstart', 5], ['touchmove', 60], ['touchmove', 300], ['touchend', 300]] as const) {
+    const event = new Event(type, {cancelable: true})
+    Object.defineProperty(event, 'changedTouches', {value: [{identifier: 0, clientX, clientY: 100}]})
+    window.dispatchEvent(event)
+    await flushPromises()
+  }
+}
+
+test('on a phone a swipe from the left edge does not open the menu', async () => {
+  await open(PHONE)
+  await swipeFromLeftEdge()
+  expect(drawerHas('active')).toBe(false)
+})
+
+test('the menu left open on a phone is closed at the next sign in', async () => {
+  await open(PHONE)
+  await clickMenuButton()
+  await useAuthentStore().logout()
+  await flushPromises()
+  useAuthentStore().handleSuccessTokenResponseAcquisition(tokenResponse())
+  await flushPromises()
   expect(drawerHas('active')).toBe(false)
 })
 

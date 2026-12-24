@@ -70,16 +70,21 @@ const inputDispatcherStore = useInputDispatcherStore()
 const authentStore = useAuthentStore()
 const onlineAgentsStore = useOnlineAgentsStore()
 
+/** The main menu open over the page, below md: not kept, unlike the width of the menu from md. */
+const menuOpen = ref(false)
+
 // The online agents are followed while the user is signed in
 watch(() => authentStore.isAuthenticated(), (authenticated) => {
   if (authenticated) onlineAgentsStore.start()
-  else onlineAgentsStore.stop()
+  else {
+    onlineAgentsStore.stop()
+    // Signing in is a popup: without this, the overlay left open would come back with the menu
+    menuOpen.value = false
+  }
 }, {immediate: true})
 
 const {xs, mdAndUp} = useDisplay()
 const displayStore = useDisplayStore()
-/** The main menu open over the page, below md: not kept, unlike the width of the menu from md. */
-const menuOpen = ref(false)
 
 function toggleMenu() {
   if (mdAndUp.value) displayStore.setMenuExpanded(!displayStore.menuExpanded)
