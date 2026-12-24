@@ -18,6 +18,15 @@
 <template>
   <v-app>
     <v-app-bar>
+      <template
+        v-if="authentStore.isAuthenticated()"
+        #prepend
+      >
+        <v-app-bar-nav-icon
+          aria-label="Main menu"
+          @click="toggleMenu"
+        />
+      </template>
       <v-app-bar-title>
         <router-link
           to="/"
@@ -28,25 +37,28 @@
       </v-app-bar-title>
 
       <template #append>
-        <v-btn
-          to="/rig"
-          :disabled="!authentStore.isAuthenticated()"
-        >
-          Rig
-        </v-btn>
-        <DocsButton />
-        <v-divider vertical />
+        <!-- Signed in, the docs are in the main menu -->
+        <template v-if="!authentStore.isAuthenticated()">
+          <DocsButton />
+          <v-divider vertical />
+        </template>
         <AgentButton />
         <v-divider vertical />
         <LoginButton />
       </template>
     </v-app-bar>
+    <MainMenu
+      v-if="authentStore.isAuthenticated()"
+      v-model:open="menuOpen"
+    />
     <!-- The layout of the page: its v-main and the footer -->
     <router-view />
   </v-app>
 </template>
 
 <script lang="ts" setup>
+import {useDisplay} from 'vuetify'
+import {useDisplayStore} from '@/stores/display'
 import {useInputDispatcherStore} from '@/stores/inputDispatcher'
 import {usePreferencesStore} from '@/stores/preferences'
 import {useAuthentStore} from '@/stores/authent'
@@ -61,6 +73,16 @@ watch(() => authentStore.isAuthenticated(), (authenticated) => {
   if (authenticated) onlineAgentsStore.start()
   else onlineAgentsStore.stop()
 }, {immediate: true})
+
+const {mdAndUp} = useDisplay()
+const displayStore = useDisplayStore()
+/** The main menu open over the page, below md: not kept, unlike the width of the menu from md. */
+const menuOpen = ref(false)
+
+function toggleMenu() {
+  if (mdAndUp.value) displayStore.setMenuExpanded(!displayStore.menuExpanded)
+  else menuOpen.value = !menuOpen.value
+}
 
 function handleKeydown(event: KeyboardEvent) {
   inputDispatcherStore.dispatchKeyboardEvent(event)
