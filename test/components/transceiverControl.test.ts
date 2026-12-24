@@ -353,30 +353,35 @@ test('the pointer tells what can be done', async () => {
 
 const shown = () => Number(texts().find((text) => /^\d+\.\d{3}\.\d{3}$/.test(text))!.replaceAll('.', ''))
 
-/** Goes on with a drag up to a frame whose frequency is held back by the throttle: only the end of the drag sends it. */
+/**
+ * Drags the frequency to the left, a move each frame, up to a frame whose frequency is held back by the throttle: only
+ * the end of the drag sends it. The lever alone steps too slowly to be held back.
+ */
 async function heldBack() {
+  const from = on('7.100.000')
+  vi.useFakeTimers()
+  fire('pointerdown', from)
   for (let frame = 0; frame < 20; frame++) {
+    fire('pointermove', {x: from.x - 20 - frame * 2, y: from.y})
     vi.advanceTimersByTime(16)
     await nextTick()
-    if (shown() !== frequencies().at(-1)) return shown()
+    if (shown() !== frequencies().at(-1)) return {from, last: shown()}
   }
   throw new Error('every frame was sent')
 }
 
 test('the release sends the frequency the throttle held back', async () => {
   await setUp()
-  const from = drag()
-  const last = await heldBack()
+  const {from, last} = await heldBack()
   const before = frequencies().length
-  fire('pointerup', {x: from.x, y: from.y - 100})
+  fire('pointerup', from)
   expect(frequencies().slice(before)).toEqual([last])
   expect(store.vfoState!.frequency).toBe(last)
 })
 
 test('leaving during a drag sends the last frequency and frees the context menu', async () => {
   const wrapper = await setUp()
-  drag()
-  const last = await heldBack()
+  const {last} = await heldBack()
   const before = frequencies().length
   wrapper.unmount()
   expect(frequencies().slice(before)).toEqual([last])

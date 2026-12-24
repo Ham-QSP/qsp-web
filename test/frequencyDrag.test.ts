@@ -76,6 +76,15 @@ test('a step lands on a multiple of the step', () => {
   assert.equal(stepFrequency(145_500_000, 1, 12_500), 145_512_500)
 })
 
+test('the steps per second of each tier, from its start to its end', () => {
+  assert.equal(dragSpeed(40, 'USB').rate, 10)
+  assert.equal(dragSpeed(80, 'USB').rate, 12.5)
+  assert.equal(dragSpeed(130, 'USB').rate, 12.5)
+  assert.equal(dragSpeed(MAX_DRAG_DISTANCE, 'USB').rate, 15)
+  assert.equal(dragSpeed(DEAD_ZONE + 0.001, 'USB').rate.toFixed(2), '2.50')
+  assert.equal(dragSpeed(40.001, 'USB').rate.toFixed(2), '5.00')
+})
+
 test('the frequency moves by the rate times the time, the rest is carried', () => {
   const speed = {direction: 1 as const, step: 10, rate: 10, intensity: 0.1}
   let progress = {frequency: 7_000_000, carry: 0}

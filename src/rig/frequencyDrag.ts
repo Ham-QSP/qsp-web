@@ -39,10 +39,10 @@ interface Tier {
 }
 
 const TIERS: readonly Tier[] = [
-  {until: 40, minRate: 5, maxRate: 20},
-  {until: 80, minRate: 10, maxRate: 25},
-  {until: 130, minRate: 10, maxRate: 25},
-  {until: 210, minRate: 10, maxRate: 30},
+  {until: 40, minRate: 2.5, maxRate: 10},
+  {until: 80, minRate: 5, maxRate: 12.5},
+  {until: 130, minRate: 5, maxRate: 12.5},
+  {until: 210, minRate: 5, maxRate: 15},
 ]
 
 /** The distance past which the speed no longer grows. */
