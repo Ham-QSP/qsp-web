@@ -49,9 +49,6 @@ test('a key without a shortcut is left to the browser', () => {
   expect(press({key: 'x', code: 'KeyX'}).defaultPrevented).toBe(false)
 })
 
-test('the test key does nothing on the rig', () => {
-  const control = useAgentControlStore()
-  const spies = [vi.spyOn(control, 'increaseFrequency'), vi.spyOn(control, 'selectNextMode'), vi.spyOn(control, 'bandUp'), vi.spyOn(control, 'bandDown')]
-  press({code: 'Enter'})
-  for (const spy of spies) expect(spy).not.toHaveBeenCalled()
+test('Enter is left to the browser, to open the focused link', () => {
+  expect(press({code: 'Enter', key: 'Enter'}).defaultPrevented).toBe(false)
 })
