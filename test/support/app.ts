@@ -23,7 +23,18 @@ import {createVuetify} from 'vuetify'
 import {afterEach} from 'vitest'
 import type {AppConfig} from '@/AppConfig'
 
+/** The width of the window between two tests: the default one of happy-dom. */
+const DEFAULT_WIDTH = 1024
+
+/** Gives the window this width, as a resize does. */
+export function setWidth(width: number): void {
+  const {happyDOM} = window as unknown as {happyDOM: {setViewport(viewport: {width: number}): void}}
+  happyDOM.setViewport({width})
+  window.dispatchEvent(new Event('resize'))
+}
+
 enableAutoUnmount(afterEach)
+afterEach(() => setWidth(DEFAULT_WIDTH))
 // The dialogs and menus of Vuetify are moved to the body: emptied between two tests
 afterEach(() => {
   document.body.innerHTML = ''

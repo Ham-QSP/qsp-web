@@ -188,6 +188,8 @@
 <style scoped lang="sass">
 .rig
   position: relative
+  // Keeps the z-index of the connection card inside the page: below the main menu open over it
+  isolation: isolate
   height: 100%
   // The height between the application bar, which Vuetify gives to v-main, and the footer (40 px, AppFooter.vue)
   min-height: calc(100dvh - var(--v-layout-top, 0px) - 40px)

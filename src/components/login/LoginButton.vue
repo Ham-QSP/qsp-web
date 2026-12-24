@@ -17,6 +17,7 @@
 
 <script setup lang="ts">
 
+import {useDisplay} from "vuetify";
 import {getQspServerInfo} from "./QspServerInfo";
 import {useAuthentStore} from "@/stores/authent";
 import {useAgentConnectionStore} from "@/stores/AgentConnection";
@@ -24,6 +25,7 @@ import {ConnectionState} from "@/components/agent/Signaling";
 
 const authentStore = useAuthentStore();
 const agentStore = useAgentConnectionStore();
+const {xs} = useDisplay();
 const serverInfoReady = ref(false);
 const serverInfoName = ref("[Loading...]");
 const serverInfoType = ref("");
@@ -71,13 +73,13 @@ function getServerInfo() {
 <template>
   <template v-if="!authentStore.isAuthenticated()">
     <v-btn
-      prepend-icon="mdi-account-plus"
+      :prepend-icon="xs ? undefined : 'mdi-account-plus'"
       rounded="xl"
       text="Sign up"
       @click="signupClick"
     />
     <v-btn
-      prepend-icon="mdi-account-circle"
+      :prepend-icon="xs ? undefined : 'mdi-account-circle'"
       rounded="xl"
       text="Sign in"
       @click="loginClick"
@@ -95,15 +97,26 @@ function getServerInfo() {
       <template #activator="{ props }">
         <v-btn
           v-bind="props"
-          prepend-icon="mdi-account-circle"
+          :icon="xs"
           rounded="xl"
+          :aria-label="`Account: ${authentStore.account?.name}`"
           @click="getServerInfo"
         >
-          {{ authentStore.account.name }}
+          <v-icon
+            icon="mdi-account-circle"
+            :size="xs ? 'large' : undefined"
+          />
+          <div
+            v-if="!xs"
+            class="text-truncate ml-2"
+            style="max-width: 180px"
+          >
+            {{ authentStore.account?.name }}
+          </div>
         </v-btn>
       </template>
 
-      <v-card min-width="300">
+      <v-card width="min(300px, calc(100vw - 24px))">
         <v-list>
           <v-list-item :title="authentStore.account.name" />
           <v-list-item
@@ -134,28 +147,6 @@ function getServerInfo() {
               prepend-icon="mdi-tune"
               text="Preferences"
               to="/settings/preferences"
-              @click="menu = false"
-            />
-          </v-list-item>
-          <v-list-item>
-            <v-btn
-              block
-              class="justify-start"
-              variant="text"
-              prepend-icon="mdi-radio-tower"
-              text="Stations"
-              to="/settings/station"
-              @click="menu = false"
-            />
-          </v-list-item>
-          <v-list-item v-if="authentStore.hasPermission('administrate')">
-            <v-btn
-              block
-              class="justify-start"
-              variant="text"
-              prepend-icon="mdi-shield-account"
-              text="Admin"
-              to="/settings/admin"
               @click="menu = false"
             />
           </v-list-item>

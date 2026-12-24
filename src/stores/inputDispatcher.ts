@@ -18,7 +18,7 @@
 import {defineStore} from 'pinia'
 import {useAgentControlStore} from '@/stores/agentControl'
 
-export type InputAction = 'frequ_up' | 'frequ_down' | 'frequ_up_fine' | 'frequ_down_fine' | 'mode_next' | 'band_up' | 'band_down' | 'test'
+export type InputAction = 'frequ_up' | 'frequ_down' | 'frequ_up_fine' | 'frequ_down_fine' | 'mode_next' | 'band_up' | 'band_down'
 
 interface KeyboardShortcut {
   code?: string
@@ -58,9 +58,6 @@ const DEFAULT_KEYBOARD_MAPPING: KeyboardMapping = {
     ctrlKey: true,
     shiftKey: true,
   },
-  test: {
-    code: 'Enter',
-  }
 }
 
 const FREQUENCY_INCREMENT_MAPPING: FrequencyIncrementMapping = {

@@ -36,7 +36,13 @@ function isActive(item: SettingItem) {
 <template>
   <v-container fluid>
     <v-row>
-      <v-col cols="12" sm="4" md="3">
+      <!-- Wider from md to lg, where the main menu takes room: the labels are not cut off -->
+      <v-col
+        cols="12"
+        sm="4"
+        md="4"
+        lg="3"
+      >
         <slot name="header" />
         <v-list nav>
           <v-list-item
@@ -50,7 +56,12 @@ function isActive(item: SettingItem) {
         </v-list>
       </v-col>
 
-      <v-col cols="12" sm="8" md="9">
+      <v-col
+        cols="12"
+        sm="8"
+        md="8"
+        lg="9"
+      >
         <v-card>
           <router-view />
         </v-card>

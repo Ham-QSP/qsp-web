@@ -17,6 +17,7 @@
 
 <script setup lang="ts">
 import {storeToRefs} from "pinia";
+import {useDisplay} from "vuetify";
 import {type AgentSessionDetail, ConnectionState} from "@/components/agent/Signaling";
 import {useAgentConnectionStore} from "@/stores/AgentConnection";
 import {useAuthentStore} from "@/stores/authent";
@@ -37,7 +38,28 @@ const {agents: agentList} = storeToRefs(onlineAgentsStore)
 
 const menu = ref(false)
 
+const {xs} = useDisplay()
+
+/** Signed out, the button stays as long as there is a connection to leave. */
+const shown = computed(() => authentStore.isAuthenticated()
+  || agentConnectionState.value.state !== ConnectionState.NOT_CONNECTED)
+
+// A menu left open would pop open when the button comes back
+watch(shown, (value) => {
+  if (!value) menu.value = false
+})
+
+/** The name of the radio of the connection, null without one. */
+const radioName = computed(() => agentConnectionState.value.state === ConnectionState.NOT_CONNECTED
+  ? null
+  : agentConnectionState.value.agent?.name ?? null)
+
+const audioWarning = computed(
+  () => audioUnavailableLabel(agentConnectionState.value.state, agentControlStore.subsystems))
+
 async function loadRadios() {
+  // Signed out, the menu only leaves the connection: the list cannot be asked without a token
+  if (!authentStore.isAuthenticated()) return;
   await onlineAgentsStore.refresh();
 }
 
@@ -54,105 +76,120 @@ const disconnectClick = async () => {
 </script>
 
 <template>
+  <!-- Carries the sound: mounted whatever the width of the window and the sign in -->
   <div id="remoteTracks" />
-  <v-menu
-    v-model="menu"
-    :close-on-content-click="false"
-    location="bottom"
-  >
-    <template #activator="{ props: activatorProps }">
-      <v-btn
-        prepend-icon="mdi-radio"
-        rounded="xl"
-        v-bind="activatorProps"
-        :disabled="!authentStore.isAuthenticated()"
-        @click="loadRadios()"
-      >
-        <template #prepend>
-          <v-icon />
-        </template>
-        <div>
-          {{
-            (agentConnectionState.state === ConnectionState.NOT_CONNECTED || agentConnectionState.agent === null) ? 'Not Connected' : agentConnectionState.agent.name
-          }}
-        </div>
-        <v-icon
-          v-if="audioUnavailableLabel(agentConnectionState.state, agentControlStore.subsystems) !== null"
-          icon="mdi-volume-off"
-          color="error"
-          role="img"
-          :aria-label="audioUnavailableLabel(agentConnectionState.state, agentControlStore.subsystems)"
-          class="ml-2"
+  <template v-if="shown">
+    <v-menu
+      v-model="menu"
+      :close-on-content-click="false"
+      location="bottom"
+    >
+      <template #activator="{ props: activatorProps }">
+        <!-- On a phone, the warning makes the button wider than a round one -->
+        <v-btn
+          v-bind="activatorProps"
+          :icon="xs && audioWarning === null"
+          rounded="xl"
+          :aria-label="`Radio: ${radioName ?? 'not connected'}`"
+          :aria-describedby="audioWarning === null ? undefined : 'radio-audio-warning'"
+          @click="loadRadios()"
         >
-          <v-tooltip
-            activator="parent"
-            location="bottom"
+          <v-icon
+            :icon="radioName === null ? 'mdi-radio-off' : 'mdi-radio'"
+            :color="radioName === null ? undefined : 'primary'"
+            :size="xs ? 'large' : undefined"
+          />
+          <div
+            v-if="!xs"
+            class="text-truncate ml-2"
+            style="max-width: 180px"
           >
-            {{ audioUnavailableLabel(agentConnectionState.state, agentControlStore.subsystems) }}
-          </v-tooltip>
-        </v-icon>
-      </v-btn>
-    </template>
+            {{ radioName ?? 'Not Connected' }}
+          </div>
+          <v-icon
+            v-if="audioWarning !== null"
+            id="radio-audio-warning"
+            icon="mdi-volume-off"
+            color="error"
+            role="img"
+            :aria-label="audioWarning"
+            class="ml-2"
+          >
+            <v-tooltip
+              activator="parent"
+              location="bottom"
+            >
+              {{ audioWarning }}
+            </v-tooltip>
+          </v-icon>
+        </v-btn>
+      </template>
 
-    <template #default>
-      <v-card
-        v-if="agentConnectionState.state === ConnectionState.NOT_CONNECTED"
-      >
-        <v-card-text
-          id="login-popup"
+      <template #default>
+        <v-card
+          v-if="agentConnectionState.state === ConnectionState.NOT_CONNECTED"
         >
-          <v-list lines="two">
+          <v-card-text
+            id="login-popup"
+          >
+            <v-list lines="two">
+              <v-list-item
+                v-for="agent in agentList"
+                :key="agent.id"
+                :title="agent.name"
+                :subtitle="agent.description"
+                @click="agentClick(agent)"
+              />
+            </v-list>
             <v-list-item
-              v-for="agent in agentList"
-              :key="agent.id"
-              :title="agent.name"
-              :subtitle="agent.description"
-              @click="agentClick(agent)"
+              v-if="!agentList.length"
+              title="No transceiver available"
+              disabled />
+          </v-card-text>
+
+          <v-card-actions>
+            <v-spacer />
+            <v-btn
+              text="Close"
+              @click="menu = false"
             />
-          </v-list>
-          <v-list-item
-            v-if="!agentList.length"
-            title="No transceiver available"
-            disabled />
-        </v-card-text>
+          </v-card-actions>
+        </v-card>
 
-        <v-card-actions>
-          <v-spacer />
-          <v-btn
-            text="Close"
-            @click="menu = false"
-          />
-        </v-card-actions>
-      </v-card>
-
-      <v-card
-        v-else
-        :title="agentConnectionState.agent ? agentConnectionState.agent.name : '<Unknow>'"
-      >
-        <v-card-text
-          id="radio-popup"
+        <v-card
+          v-else
+          :title="agentConnectionState.agent ? agentConnectionState.agent.name : '<Unknow>'"
         >
-          <span id="trx-brand">
-            {{ transceiverCapabilities?.manufacturerName ?? '' }}
-          </span>
-          <span id="trx-model">
-            {{ transceiverCapabilities?.modelName ?? '' }}
-          </span>
-        </v-card-text>
+          <v-card-text
+            id="radio-popup"
+          >
+            <span id="trx-brand">
+              {{ transceiverCapabilities?.manufacturerName ?? '' }}
+            </span>
+            <span id="trx-model">
+              {{ transceiverCapabilities?.modelName ?? '' }}
+            </span>
+          </v-card-text>
 
-        <v-card-actions>
-          <v-btn @click="disconnectClick" color="error">
-            Disconnect
-          </v-btn>
-          <v-spacer />
-          <v-btn
-            text="Close"
-            @click="menu = false"
-          />
-        </v-card-actions>
-      </v-card>
-    </template>
-  </v-menu>
+          <v-card-actions>
+            <v-btn @click="disconnectClick" color="error">
+              Disconnect
+            </v-btn>
+            <v-spacer />
+            <v-btn
+              text="Close"
+              @click="menu = false"
+            />
+          </v-card-actions>
+        </v-card>
+      </template>
+    </v-menu>
+    <!-- Here rather than in the bar, to go and come with the button -->
+    <v-divider
+      v-if="!xs"
+      vertical
+    />
+  </template>
 </template>
 
 <style scoped lang="sass">
