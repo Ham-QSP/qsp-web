@@ -30,8 +30,9 @@
       <v-app-bar-title>
         <router-link
           to="/"
-          class="text-decoration-none text-high-emphasis"
+          class="text-decoration-none text-high-emphasis d-flex align-center home-link"
         >
+          <AppLogo class="text-primary mr-2" />
           QSP
         </router-link>
       </v-app-bar-title>
@@ -113,6 +114,14 @@ onUnmounted(() => {
 @media (max-width: 599.98px)
   .v-app-bar .v-btn
     margin-left: 4px
+
+// As wide as its content, so that the rest of the bar is not a link
+.home-link
+  width: fit-content
+
+.app-logo
+  width: 32px
+  height: 32px
 
 .v-divider
   color: rgb(var(--v-border-color))
