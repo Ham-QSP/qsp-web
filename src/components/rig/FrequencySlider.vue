@@ -53,18 +53,18 @@
         <template v-if="horizontalActive">
           <div
             class="tick"
-            :style="{transform: `translateX(calc(-50% - ${reach.left}px))`}"
+            :style="{transform: `translateX(${-reach.left}px)`}"
           >
-            {{ formatOffset(-span) }}
+            {{ formatOffset(ends.left) }}
           </div>
           <div class="tick">
             0
           </div>
           <div
             class="tick"
-            :style="{transform: `translateX(calc(-50% + ${reach.right}px))`}"
+            :style="{transform: `translateX(calc(-100% + ${reach.right}px))`}"
           >
-            {{ formatOffset(span) }}
+            {{ formatOffset(ends.right) }}
           </div>
         </template>
       </template>
@@ -83,7 +83,7 @@
       <div
         v-if="horizontalActive"
         class="label offset-label"
-        :style="{transform: `translate(calc(-50% + ${thumbX}px), ${thumbY}px)`}"
+        :style="{transform: `translate(calc(-50% + ${labelX}px), ${thumbY}px)`}"
       >
         {{ formatOffset(offset) }}
       </div>
@@ -98,6 +98,7 @@ import {
   type DragSpeed,
   formatOffset,
   formatStep,
+  horizontalOffset,
   MAX_DRAG_DISTANCE,
 } from '@/rig/frequencyDrag'
 
@@ -112,9 +113,9 @@ const props = defineProps<{
   reach: BarReach
   /** The speed of the vertical lever. */
   speed: DragSpeed | null
-  /** The offset of the horizontal bar, and its value at the ends, in Hz. */
+  /** The offset of the horizontal bar, in Hz, and the mode that sets its values at the ends. */
   offset: number
-  span: number
+  mode: string
   color: string
   textColor: string
   trackColor: string
@@ -137,6 +138,18 @@ const thumbY = computed(() => {
   if (!verticalActive.value) return 0
   return -Math.max(-MAX_DRAG_DISTANCE, Math.min(MAX_DRAG_DISTANCE, props.dy))
 })
+
+/** The offsets at the two ends of the bar, in Hz. */
+const ends = computed(() => ({
+  left: horizontalOffset(-props.reach.left, props.reach, props.mode),
+  right: horizontalOffset(props.reach.right, props.reach, props.mode),
+}))
+/** The label of the offset follows the thumb, but stays whole when the thumb is on an edge of the display. */
+const LABEL_HALF_WIDTH = 44
+const labelX = computed(() => Math.max(
+  Math.min(0, LABEL_HALF_WIDTH - props.reach.left),
+  Math.min(Math.max(0, props.reach.right - LABEL_HALF_WIDTH), thumbX.value),
+))
 
 const rootStyle = computed(() => ({
   left: `${props.x}px`,
