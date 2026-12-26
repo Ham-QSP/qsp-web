@@ -479,5 +479,5 @@ watch(canManage, () => loadInvitations().catch((error) => (errorMessage.value = 
 
 <style scoped lang="sass">
 .role-select
-  width: 140px
+  width: 160px
 </style>
