@@ -66,6 +66,9 @@ import {useInputDispatcherStore} from '@/stores/inputDispatcher'
 import {usePreferencesStore} from '@/stores/preferences'
 import {useAuthentStore} from '@/stores/authent'
 import {useOnlineAgentsStore} from '@/stores/onlineAgents'
+import {useAgentConnectionStore} from '@/stores/AgentConnection'
+import {useTransmitStore} from '@/stores/transmit'
+import {ConnectionState} from '@/components/agent/Signaling'
 
 const inputDispatcherStore = useInputDispatcherStore()
 const authentStore = useAuthentStore()
@@ -82,6 +85,23 @@ watch(() => authentStore.isAuthenticated(), (authenticated) => {
     // Signing in is a popup: without this, the overlay left open would come back with the menu
     menuOpen.value = false
   }
+}, {immediate: true})
+
+/** The last user signed in, whose connection to a radio stays when the session is lost. */
+let lastUser: string | null = null
+watch(() => authentStore.account?.name ?? null, (user) => {
+  if (user === null) {
+    // Nobody left to transmit for; the sound goes on until the connection is closed
+    if (lastUser !== null) useTransmitStore().silence()
+    return
+  }
+  // The rights of a connection are those of the user who opened it
+  const agentConnectionStore = useAgentConnectionStore()
+  if (lastUser !== null && user !== lastUser
+    && agentConnectionStore.agentConnectionState.state !== ConnectionState.NOT_CONNECTED) {
+    agentConnectionStore.disconnectFromAgent()
+  }
+  lastUser = user
 }, {immediate: true})
 
 const {xs, mdAndUp} = useDisplay()

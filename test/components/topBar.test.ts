@@ -15,7 +15,7 @@
     along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-import {beforeEach, expect, test, vi} from 'vitest'
+import {beforeEach, describe, expect, test, vi} from 'vitest'
 import {DOMWrapper, flushPromises} from '@vue/test-utils'
 import type {Pinia} from 'pinia'
 import {ConnectionState} from '@/components/agent/Signaling'
@@ -23,6 +23,7 @@ import {useAgentConnectionStore} from '@/stores/AgentConnection'
 import {useAgentControlStore} from '@/stores/agentControl'
 import {useAuthentStore} from '@/stores/authent'
 import {useOnlineAgentsStore} from '@/stores/onlineAgents'
+import {useTransmitStore} from '@/stores/transmit'
 import {button} from '../support/app'
 import {tokenResponse} from '../support/jwt'
 import {COMPUTER, openApp, PHONE, resize, useSignedInPinia} from '../support/shell'
@@ -170,4 +171,54 @@ test('the account menu keeps only what belongs to the account', async () => {
   expect(actions).toEqual(['Profile', 'Preferences', 'Close', 'Log out'])
   expect(card.textContent).not.toContain('Stations')
   expect(card.textContent).not.toContain('Admin')
+})
+
+describe('the connection and the user', () => {
+  const signIn = (sub: string) => useAuthentStore().handleSuccessTokenResponseAcquisition(tokenResponse({sub}))
+
+  beforeEach(() => {
+    vi.spyOn(useAgentConnectionStore(), 'disconnectFromAgent')
+    vi.spyOn(useTransmitStore(), 'silence')
+  })
+
+  test('a lost session stops the transmission and keeps the connection', async () => {
+    connect()
+    await open()
+    expect(useTransmitStore().silence).not.toHaveBeenCalled()
+    await useAuthentStore().logout()
+    await flushPromises()
+    expect(useTransmitStore().silence).toHaveBeenCalledOnce()
+    expect(useAgentConnectionStore().disconnectFromAgent).not.toHaveBeenCalled()
+    expect(useAgentConnectionStore().agentConnectionState.state).toBe(ConnectionState.CONNECTED)
+  })
+
+  test('the same user signed in again keeps the connection', async () => {
+    connect()
+    await open()
+    await useAuthentStore().logout()
+    await flushPromises()
+    signIn('F4XYZ')
+    await flushPromises()
+    expect(useAgentConnectionStore().disconnectFromAgent).not.toHaveBeenCalled()
+  })
+
+  test.each([true, false])('another user does not get the connection of the first one (signed out in between: %s)', async (out) => {
+    connect()
+    await open()
+    if (out) {
+      await useAuthentStore().logout()
+      await flushPromises()
+    }
+    signIn('F1ABC')
+    await flushPromises()
+    expect(useAgentConnectionStore().disconnectFromAgent).toHaveBeenCalledOnce()
+    expect(useAgentConnectionStore().agentConnectionState.state).toBe(ConnectionState.NOT_CONNECTED)
+  })
+
+  test('without a connection, there is nothing to close for another user', async () => {
+    await open()
+    signIn('F1ABC')
+    await flushPromises()
+    expect(useAgentConnectionStore().disconnectFromAgent).not.toHaveBeenCalled()
+  })
 })
