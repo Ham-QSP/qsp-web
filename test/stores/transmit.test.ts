@@ -20,7 +20,8 @@ import {RigTransmitAction, RigTransmitEnd, RigTransmitState} from '@ham-qsp/prot
 import {useAgentConnectionStore} from '@/stores/AgentConnection'
 import {useAgentControlStore} from '@/stores/agentControl'
 import {usePreferencesStore} from '@/stores/preferences'
-import {MICROPHONE_READY, useTransmitStore, VOICE_TAIL_MS} from '@/stores/transmit'
+import {CONFIRMATION_LIMIT_MS, MICROPHONE_READY, useTransmitStore, VOICE_TAIL_MS} from '@/stores/transmit'
+import {WORKER_START_TIMEOUT_MS} from '@/rig/keepAlive'
 import {useTestPinia} from '../support/app'
 import {fakeDataChannel, transceiverBytes} from '../support/agent'
 import {installFakeMicrophone, installFakeWorker} from '../support/microphone'
@@ -33,6 +34,7 @@ let store: ReturnType<typeof useTransmitStore>
 let control: ReturnType<typeof useAgentControlStore>
 let agent: ReturnType<typeof fakeDataChannel>
 let browser: ReturnType<typeof installFakeMicrophone>
+let clock: ReturnType<typeof installFakeWorker>
 let workers: ReturnType<typeof installFakeWorker>['workers']
 let sender: FakeSender
 
@@ -41,7 +43,8 @@ beforeEach(async () => {
   for (const level of ['log', 'debug', 'warn', 'error'] as const) vi.spyOn(console, level).mockImplementation(() => {})
   localStorage.clear()
   browser = installFakeMicrophone()
-  workers = installFakeWorker().workers
+  clock = installFakeWorker()
+  workers = clock.workers
   useTestPinia()
   store = useTransmitStore()
   control = useAgentControlStore()
@@ -69,7 +72,12 @@ const says = (value: object) => control.messageReceived(transceiverBytes({case: 
 const onTheAir = () => says({state: TRANSMIT, own: true})
 const settled = () => vi.advanceTimersByTimeAsync(0)
 const wait = (ms: number) => vi.advanceTimersByTimeAsync(ms)
-const keptAlive = () => workers.some((worker) => !worker.terminated)
+/** Whether a tick of the worker sends a keep-alive. */
+const keptAlive = () => {
+  const before = sent().length
+  workers.forEach((worker) => worker.tick())
+  return sent().slice(before).includes(KEEP_ALIVE)
+}
 const live = () => browser.contexts.some((context) => context.sent.enabled && context.sent.readyState === 'live')
 
 async function hold() {
@@ -397,6 +405,8 @@ describe('the keep alive', () => {
     vi.useFakeTimers({toFake: ['setInterval', 'clearInterval']})
     const post = vi.spyOn(self, 'postMessage').mockImplementation(() => {})
     await import('@/rig/keepAlive.worker')
+    // At once: this says that it runs
+    expect(post).toHaveBeenCalledTimes(1)
     post.mockClear()
     vi.advanceTimersByTime(1000)
     expect(post).toHaveBeenCalledTimes(4)
@@ -422,8 +432,8 @@ describe('the keep alive', () => {
 describe('what the agent says', () => {
   test.each([
     ['the time limit', {state: RECEIVE, end: RigTransmitEnd.TIME_LIMIT}, 'Transmission stopped: time limit reached'],
-    ['a normal end', {state: RECEIVE, end: RigTransmitEnd.RELEASED}, null],
-    ['another client on the air', {state: TRANSMIT, own: false}, null],
+    ['an end nobody asked here', {state: RECEIVE, end: RigTransmitEnd.RELEASED}, 'Transmission stopped by the station'],
+    ['another client on the air', {state: TRANSMIT, own: false}, 'Transmission stopped by the station'],
   ])('%s puts a held transmission at rest, without a new start', async (_, message, error) => {
     await transmitting()
     await says(message)
@@ -498,6 +508,7 @@ describe('what the agent says', () => {
 describe('the tuning', () => {
   test('it is kept alive without the microphone, until the agent says it is done', async () => {
     store.tune()
+    await settled()
     expect(sent()).toEqual([TUNE])
     expect(browser.getUserMedia).not.toHaveBeenCalled()
     await says({state: RigTransmitState.TUNE, own: true})
@@ -510,12 +521,15 @@ describe('the tuning', () => {
 
   test('a tuning that is over before its state was seen ends too', async () => {
     store.tune()
+    await settled()
+    expect(sent()).toEqual([TUNE])
     await says({state: RECEIVE, end: RigTransmitEnd.RELEASED})
     expectAtRest()
   })
 
   test('a press during a tuning stops it, and starts nothing', async () => {
     store.tune()
+    await settled()
     await hold()
     store.release()
     await wait(1000)
@@ -526,6 +540,7 @@ describe('the tuning', () => {
   test('it is not asked during a transmission', async () => {
     await latched()
     store.tune()
+    await settled()
     expect(sent()).toEqual([START])
   })
 
@@ -534,9 +549,192 @@ describe('the tuning', () => {
     store.stopNow()
     await says({state: RECEIVE, end: RigTransmitEnd.RELEASED})
     store.tune()
+    await settled()
     browser.tracks[0].unplug()
     expect(sent()).toEqual([START, STOP, TUNE])
     expect(keptAlive()).toBe(true)
+  })
+})
+
+describe('a press abandoned for a tuning', () => {
+  const tuning = () => says({state: RigTransmitState.TUNE, own: true})
+
+  test.each([
+    ['granted', (request: ReturnType<typeof browser.hold>) => request.grant()],
+    ['refused', (request: ReturnType<typeof browser.hold>) => request.refuse('NotAllowedError')],
+  ])('a microphone %s during the tuning leaves it alone', async (_, answer) => {
+    browser.permission = 'prompt'
+    const request = browser.hold()
+    await hold()
+    store.release()
+    store.tune()
+    await settled()
+    await tuning()
+    answer(request)
+    await wait(1000)
+    expect(orders()).toEqual([TUNE])
+    expect(keptAlive()).toBe(true)
+    expect(store.error).toBeNull()
+    store.stopNow()
+    expect(orders()).toEqual([TUNE, STOP])
+  })
+
+  test('a microphone lost during the tuning leaves it alone', async () => {
+    let done!: () => void
+    sender.ready = new Promise((resolve) => { done = resolve })
+    await hold()
+    store.release()
+    store.tune()
+    await settled()
+    await tuning()
+    browser.tracks[0].unplug()
+    done()
+    await wait(1000)
+    expect(orders()).toEqual([TUNE])
+    expect(keptAlive()).toBe(true)
+    expect(store.error).toBeNull()
+  })
+
+  test('a tuning still waiting for the worker is given up by a press', async () => {
+    clock.loads = false
+    store.tune()
+    await settled()
+    store.press()
+    store.release()
+    workers[0].tick()
+    await wait(1000)
+    expect(sent()).toEqual([])
+    expect(browser.getUserMedia).not.toHaveBeenCalled()
+  })
+})
+
+describe('an agent that does not answer', () => {
+  test.each([
+    ['START', START, () => store.press()],
+    ['TUNE', TUNE, () => store.tune()],
+  ] as const)('%s is given up after the limit, and a late confirmation does not bring it back', async (_, action, ask) => {
+    ask()
+    await settled()
+    await wait(CONFIRMATION_LIMIT_MS - 1)
+    expect(keptAlive()).toBe(true)
+    await wait(1)
+    workers[0].tick()
+    expect(orders()).toEqual([action, STOP])
+    expect(store.error).toBe('Transmission stopped: the station did not answer')
+    expectAtRest()
+    store.release()
+    await says({state: action === TUNE ? RigTransmitState.TUNE : TRANSMIT, own: true})
+    expect(orders()).toEqual([action, STOP, STOP])
+    expectAtRest()
+  })
+
+  test('a confirmed transmission has no such limit', async () => {
+    await latched()
+    await wait(CONFIRMATION_LIMIT_MS * 2)
+    expect(keptAlive()).toBe(true)
+  })
+})
+
+describe('a press before the previous request was answered', () => {
+  /** Pressed, then stopped, before the agent said anything. */
+  async function unanswered() {
+    await hold()
+    store.stopNow()
+    expect(sent()).toEqual([START, STOP])
+  }
+
+  test('it is told, and nothing is sent until the first one has ended', async () => {
+    await unanswered()
+    await hold()
+    expect(store.error).toBe('The station is still ending the previous transmission: press again.')
+    store.release()
+    await onTheAir()
+    expectAtRest()
+    await hold()
+    expect(orders()).not.toContain(TUNE)
+    expect(orders().filter((action) => action === START)).toHaveLength(1)
+    await says({state: RECEIVE, end: RigTransmitEnd.RELEASED})
+    await hold()
+    expect(orders().at(-1)).toBe(START)
+    await onTheAir()
+    expect(keptAlive()).toBe(true)
+  })
+
+  test('a tuning waits too', async () => {
+    await unanswered()
+    store.tune()
+    await settled()
+    expect(sent()).toEqual([START, STOP])
+    expect(store.error).toMatch(/still ending/)
+  })
+
+  test('the end of another client is not its answer, a refusal is', async () => {
+    await says({state: TRANSMIT, own: false})
+    await unanswered()
+    await says({state: RECEIVE, own: false, end: RigTransmitEnd.RELEASED})
+    await hold()
+    expect(orders()).toEqual([START, STOP])
+    await says({state: RECEIVE, end: RigTransmitEnd.REFUSED_BUSY})
+    await hold()
+    expect(orders()).toEqual([START, STOP, START])
+  })
+
+  test('without any answer it is possible again after the limit', async () => {
+    await unanswered()
+    await wait(CONFIRMATION_LIMIT_MS)
+    await hold()
+    expect(orders()).toEqual([START, STOP, START])
+  })
+})
+
+describe('the worker', () => {
+  test('nothing is sent before it runs', async () => {
+    clock.loads = false
+    await hold()
+    expect(sent()).toEqual([])
+    expect(live()).toBe(false)
+    workers[0].tick()
+    await settled()
+    expect(sent()).toEqual([START])
+  })
+
+  test('a release while it is loading never transmits', async () => {
+    clock.loads = false
+    await hold()
+    store.release()
+    workers[0].tick()
+    await wait(1000)
+    expect(sent()).toEqual([])
+    expect(store.error).toBe(MICROPHONE_READY)
+  })
+
+  test.each([
+    ['cannot be loaded', async () => { workers[0].onerror!({message: 'not found'}) }],
+    ['never answers', async () => { await wait(WORKER_START_TIMEOUT_MS) }],
+  ])('one that %s transmits nothing, gives a message, and is tried again', async (_, happens) => {
+    clock.loads = false
+    await hold()
+    await happens()
+    await settled()
+    expect(sent()).toEqual([])
+    expect(store.error).toBe('The transmission could not start.')
+    expect(workers[0].terminated).toBe(true)
+    clock.loads = true
+    await hold()
+    expect(workers).toHaveLength(2)
+    expect(sent()).toEqual([START])
+  })
+
+  test('it serves the whole connection, and ends with it', async () => {
+    await latched()
+    store.stopNow()
+    await says({state: RECEIVE, end: RigTransmitEnd.RELEASED})
+    await hold()
+    expect(orders()).toEqual([START, STOP, START])
+    expect(workers).toHaveLength(1)
+    expect(workers[0].terminated).toBe(false)
+    store.disconnect()
+    expect(workers[0].terminated).toBe(true)
   })
 })
 
@@ -564,6 +762,50 @@ describe('without what it takes', () => {
     expectAtRest()
     expect(next.sent()).toHaveLength(1)
     expect(next.sent()[0].message.case).toBe('agent')
+  })
+
+  test('a right taken back while the microphone opens starts nothing', async () => {
+    const request = browser.hold()
+    await hold()
+    control.transceiverCapabilities!.transmit!.allowed = false
+    request.grant()
+    await settled()
+    expect(sent()).toEqual([])
+    expect(store.error).toBe('You are not allowed to transmit on this station')
+    expectAtRest()
+  })
+
+  test.each([
+    ['stay hidden', async () => {}],
+    ['are asked again meanwhile', async () => { void usePreferencesStore().refreshDevices() }],
+  ])('names of the microphones that %s do not let this press transmit', async (_, meanwhile) => {
+    const preferences = usePreferencesStore()
+    browser.devices = [{kind: 'audioinput', deviceId: 'usb', label: ''}, {kind: 'audiooutput', deviceId: 'out', label: 'Headset'}]
+    await preferences.refreshDevices()
+    const refresh = preferences.refreshDevices
+    vi.spyOn(preferences, 'refreshDevices').mockImplementationOnce(async () => {
+      const mine = refresh()
+      await meanwhile()
+      await mine
+    })
+    await hold()
+    expect(sent()).toEqual([])
+    expect(store.error).toBe('The microphones could not be identified: press again to transmit.')
+    expectAtRest()
+    store.release()
+    browser.devices = [{kind: 'audioinput', deviceId: 'usb', label: 'USB mic'}]
+    await hold()
+    expect(sent()).toEqual([START])
+  })
+
+  test('an interruption during the microphone request is told', async () => {
+    const request = browser.hold()
+    await hold()
+    store.interrupted()
+    expect(store.error).toBe('The connection to the station was interrupted: press again to transmit.')
+    request.grant()
+    await wait(1000)
+    expect(sent()).toEqual([])
   })
 
   test('a control channel that is not open sends nothing', async () => {

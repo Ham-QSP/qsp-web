@@ -21,7 +21,7 @@ import {RigTransmitAction, RigTransmitEnd} from '@ham-qsp/proto-files'
 import {useAgentConnectionStore} from '@/stores/AgentConnection'
 import {useAgentControlStore} from '@/stores/agentControl'
 import {usePreferencesStore} from '@/stores/preferences'
-import {startKeepAlive} from '@/rig/keepAlive'
+import {type KeepAliveClock, startKeepAlive} from '@/rig/keepAlive'
 import {Microphone, microphoneFailure} from '@/rig/microphone'
 import {PttGesture} from '@/rig/pttGesture'
 import {endMessage, isRefusal, type TransmitStatus} from '@/rig/transmitControls'
@@ -29,18 +29,28 @@ import {endMessage, isRefusal, type TransmitStatus} from '@/rig/transmitControls
 /** The stop goes out this long after the gesture, so that the end of the last word is transmitted. */
 export const VOICE_TAIL_MS = 150
 
+/** How long the agent has to say that this client is on the air, or that a transmission never confirmed has ended. */
+export const CONFIRMATION_LIMIT_MS = 3000
+
 export const MICROPHONE_READY = 'The microphone is ready: press again to transmit.'
+const MICROPHONE_UNKNOWN = 'The microphones could not be identified: press again to transmit.'
 const MICROPHONE_LOST = 'Transmission stopped: the microphone was disconnected'
 const CANNOT_TRANSMIT = 'The transmission could not start.'
 const CANNOT_GO_ON = 'Transmission stopped: the browser could not keep it up'
+const NOT_ANSWERED = 'Transmission stopped: the station did not answer'
+const ENDED_BY_STATION = 'Transmission stopped by the station'
+const STILL_ENDING = 'The station is still ending the previous transmission: press again.'
+const INTERRUPTED = 'The connection to the station was interrupted: press again to transmit.'
 const CONNECTION_LOST = endMessage(RigTransmitEnd.KEEP_ALIVE_LOST)
+
+type Activity = 'transmit' | 'tune'
 
 /** A transmission this client asked for: START or TUNE was sent, STOP was not. */
 interface Transmission {
-  activity: 'transmit' | 'tune'
+  activity: Activity
+  askedAt: number
   /** The agent said that this client is on the air. */
   confirmed: boolean
-  stopKeepAlive: () => void
   /** The stop to come, once the gesture asked for it. */
   tail: {timer: ReturnType<typeof setTimeout>, at: number} | null
 }
@@ -58,9 +68,16 @@ export const useTransmitStore = defineStore('transmit', () => {
 
   const gesture = new PttGesture()
   const microphone = new Microphone()
+  /** One for the whole connection, started by the first request. */
+  let clock: KeepAliveClock | null = null
   let transmission: Transmission | null = null
-  /** The last press that is still opening the microphone; no longer wanted once released. */
-  let request: {wanted: boolean} | null = null
+  /** What was asked and is not sent yet; a press is no longer wanted once released. Never with a transmission. */
+  let request: {activity: Activity, wanted: boolean} | null = null
+  /**
+   * Until when to wait for the end of a transmission stopped before its confirmation. Its late answers would be taken
+   * for those of a new one, so nothing new is sent meanwhile.
+   */
+  let unansweredUntil = 0
 
   /** Whether the message went out. */
   function send(action: RigTransmitAction): boolean {
@@ -74,21 +91,27 @@ export const useTransmitStore = defineStore('transmit', () => {
     }
   }
 
-  /** Nothing is asked any more: no gesture, no keep-alive, no voice, no stop to come. Sends nothing. */
-  function rest() {
+  /** Nothing is asked any more, and the voice is cut. Gives the transmission that was going on, if any. */
+  function forget(): Transmission | null {
     gesture.ended()
     request = null
     microphone.setLive(false)
-    if (!transmission) return
-    const {stopKeepAlive, tail} = transmission
+    const going = transmission
     transmission = null
-    if (tail) clearTimeout(tail.timer)
-    stopKeepAlive()
+    if (going?.tail) clearTimeout(going.tail.timer)
+    return going
+  }
+
+  /** Only when the agent said that nothing of this client is on the air, or when its channel is gone: sends no stop. */
+  function over() {
+    forget()
   }
 
   function stopNow() {
-    if (transmission) send(RigTransmitAction.STOP)
-    rest()
+    const going = forget()
+    if (!going) return
+    send(RigTransmitAction.STOP)
+    if (!going.confirmed) unansweredUntil = performance.now() + CONFIRMATION_LIMIT_MS
   }
 
   /** Stops at once for a reason the gesture does not know. */
@@ -97,29 +120,46 @@ export const useTransmitStore = defineStore('transmit', () => {
     error.value = message
   }
 
-  function keepAlive() {
+  /** On each tick of the worker, which goes on in a page in the background, unlike the timers of the page. */
+  function tick() {
     if (!transmission) return
-    // The timer of the stop is slowed down in a page in the background, not this one
-    if (transmission.tail && performance.now() >= transmission.tail.at) stopNow()
+    const now = performance.now()
+    if (transmission.tail && now >= transmission.tail.at) stopNow()
+    else if (!transmission.confirmed && now >= transmission.askedAt + CONFIRMATION_LIMIT_MS) fail(NOT_ANSWERED)
     else if (!send(RigTransmitAction.KEEP_ALIVE)) fail(CONNECTION_LOST)
   }
 
-  function start(activity: Transmission['activity']) {
-    let stopKeepAlive: () => void
-    try {
-      stopKeepAlive = startKeepAlive(keepAlive, () => fail(CANNOT_GO_ON))
-    } catch (e) {
-      console.warn('The keep-alive could not start', e)
-      fail(CANNOT_TRANSMIT)
+  /** Settles once the keep-alive runs: without it, nothing is to be sent. */
+  function keepAliveReady(): Promise<void> {
+    if (!clock || clock.stopped) {
+      clock = startKeepAlive(tick, () => {
+        if (transmission) fail(CANNOT_GO_ON)
+      })
+    }
+    return clock.ready
+  }
+
+  /** Why nothing can be sent now; null when it can. */
+  function obstacle(): string | null {
+    const state = useAgentConnectionStore().peerConnection?.connectionState
+    // On a connection that does not work, a message would be kept and go out later
+    if (control.dataChannel?.readyState !== 'open' || state === 'disconnected' || state === 'failed') return CANNOT_TRANSMIT
+    if (!allowed()) return endMessage(RigTransmitEnd.REFUSED_NOT_ALLOWED)
+    if (performance.now() < unansweredUntil) return STILL_ENDING
+    return null
+  }
+
+  /** Sends START or TUNE. The keep-alive runs, and the microphone is ready for a START. */
+  function start(activity: Activity) {
+    const reason = obstacle()
+    if (reason !== null) {
+      fail(reason)
       return
     }
-    transmission = {activity, confirmed: false, stopKeepAlive, tail: null}
-    if (!send(activity === 'tune' ? RigTransmitAction.TUNE : RigTransmitAction.START)) {
-      rest()
-      error.value = CANNOT_TRANSMIT
-      return
-    }
-    if (activity === 'transmit') microphone.setLive(true)
+    request = null
+    transmission = {activity, askedAt: performance.now(), confirmed: false, tail: null}
+    if (!send(activity === 'tune' ? RigTransmitAction.TUNE : RigTransmitAction.START)) fail(CANNOT_TRANSMIT)
+    else if (activity === 'transmit') microphone.setLive(true)
   }
 
   /** The gesture asks to stop: at the end of the word when on the air, at once when nothing was sent yet. */
@@ -137,14 +177,8 @@ export const useTransmitStore = defineStore('transmit', () => {
     return control.transceiverCapabilities?.transmit?.allowed === true
   }
 
-  /** The control channel is open on a connection that works: what is sent now is not kept for later. */
-  function reachable(): boolean {
-    const state = useAgentConnectionStore().peerConnection?.connectionState
-    return control.dataChannel?.readyState === 'open' && state !== 'disconnected' && state !== 'failed'
-  }
-
   function press() {
-    if (transmission?.activity === 'tune') {
+    if ((transmission ?? request)?.activity === 'tune') {
       stopNow()
       return
     }
@@ -161,23 +195,32 @@ export const useTransmitStore = defineStore('transmit', () => {
       transmission.tail = null
       return
     }
-    // The microphone is not even opened for an agent out of reach
-    if (reachable()) void transmit()
-    else fail(CANNOT_TRANSMIT)
+    // The microphone is not even opened when nothing could be sent
+    const reason = obstacle()
+    if (reason === null) void transmit()
+    else fail(reason)
+  }
+
+  /** Whether the names of the microphones are known: without them, the chosen one may not be the one opened. */
+  function microphonesKnown(): boolean {
+    return preferences.presentInputs.some(({label}) => label !== '')
   }
 
   /** Transmits once the microphone is ready, unless the gesture gave up or the browser had to ask meanwhile. */
   async function transmit() {
-    const mine = {wanted: true}
+    const mine = {activity: 'transmit' as const, wanted: true}
     request = mine
-    // Left for another press, or by a disconnection
+    // Left for another request, or by a disconnection
     const left = () => request !== mine
+    const running = keepAliveReady()
+    let prompted: boolean
     try {
-      const named = preferences.labelsAvailable
-      let {track, prompted} = await microphone.open(preferences.microphoneConstraints(), preferences.micGainDb)
+      const known = microphonesKnown()
+      const opened = await microphone.open(preferences.microphoneConstraints(), preferences.micGainDb)
+      let track = opened.track
+      prompted = opened.prompted
       if (left()) return
-      if (!named) {
-        // The microphones are known only now: the chosen one may not be the one just opened
+      if (!known) {
         await preferences.refreshDevices()
         if (left()) return
         const chosen = await microphone.open(preferences.microphoneConstraints(), preferences.micGainDb)
@@ -189,27 +232,29 @@ export const useTransmitStore = defineStore('transmit', () => {
       if (!sender) throw new Error('No connection to send the voice on')
       if (sender.track !== track) await sender.replaceTrack(track)
       if (left()) return
-      if (!microphone.ready) throw new Error('The microphone went away')
-      if (!mine.wanted || prompted) {
-        rest()
-        error.value = MICROPHONE_READY
-      } else if (!reachable()) {
-        fail(CANNOT_TRANSMIT)
-      } else {
-        request = null
-        start('transmit')
-      }
     } catch (e) {
       if (left()) return
       console.warn('The microphone could not be used to transmit', e)
       fail(microphoneFailure(e))
+      return
     }
+    try {
+      await running
+    } catch {
+      if (!left()) fail(CANNOT_TRANSMIT)
+      return
+    }
+    if (left()) return
+    if (!microphone.ready) fail(microphoneFailure(null))
+    else if (!microphonesKnown()) fail(MICROPHONE_UNKNOWN)
+    else if (!mine.wanted || prompted) fail(MICROPHONE_READY)
+    else start('transmit')
   }
 
   function release() {
     const asked = gesture.release(performance.now())
     // Released while the microphone is opening: even a short press never transmits
-    if (asked === 'stop' || request) stopSoon()
+    if (asked === 'stop' || request?.activity === 'transmit') stopSoon()
   }
 
   function cancel() {
@@ -220,33 +265,57 @@ export const useTransmitStore = defineStore('transmit', () => {
   function tune() {
     if (transmission || request?.wanted || !allowed()) return
     error.value = null
-    if (reachable()) start('tune')
-    else error.value = CANNOT_TRANSMIT
+    const reason = obstacle()
+    if (reason === null) void startTuning()
+    else fail(reason)
+  }
+
+  async function startTuning() {
+    // Takes the place of a press that was released: what its microphone becomes no longer matters
+    const mine = {activity: 'tune' as const, wanted: true}
+    request = mine
+    try {
+      await keepAliveReady()
+    } catch {
+      if (request === mine) fail(CANNOT_TRANSMIT)
+      return
+    }
+    if (request === mine) start('tune')
+  }
+
+  /** Closes what serves one connection only. */
+  function closeDevices() {
+    microphone.close()
+    clock?.stop()
+    clock = null
+    unansweredUntil = 0
   }
 
   /** To call before the connection is closed: stops the transmission, then closes the microphone. */
   function disconnect() {
     stopNow()
-    microphone.close()
+    closeDevices()
   }
 
   /** The agent is out of reach, maybe for a moment only: it has cut the transmission, or is about to. */
   function interrupted() {
     if (transmission) fail(CONNECTION_LOST)
-    else stopNow()
+    else if (request) fail(INTERRUPTED)
   }
 
   microphone.onlost = () => {
     // A tuning does not use it, and nobody is speaking at receive
     if (transmission?.activity === 'transmit') fail(MICROPHONE_LOST)
-    else if (request) fail(microphoneFailure(null))
+    else if (request?.activity === 'transmit') fail(microphoneFailure(null))
   }
 
   function agentSaid(status: TransmitStatus, before: TransmitStatus) {
     const ownOnAir = status.own && status.activity !== 'receive'
+    const wasOwn = before.own && before.activity !== 'receive'
     // Sent to the client that asked only, so always about a request of this one
     if (status.end !== null && isRefusal(status.end)) {
-      rest()
+      over()
+      unansweredUntil = 0
       error.value = endMessage(status.end)
       if (ownOnAir) send(RigTransmitAction.STOP)
       return
@@ -254,6 +323,7 @@ export const useTransmitStore = defineStore('transmit', () => {
     if (!transmission) {
       // On the air while nothing is asked, for example after a late answer
       if (ownOnAir) send(RigTransmitAction.STOP)
+      else if (wasOwn || answersRequest(status, before)) unansweredUntil = 0
       return
     }
     if (ownOnAir) {
@@ -262,8 +332,10 @@ export const useTransmitStore = defineStore('transmit', () => {
       return
     }
     if (transmission.confirmed || answersRequest(status, before)) {
-      rest()
-      error.value = status.end === null ? null : endMessage(status.end)
+      // This client did not ask for this end; a tuning, however, ends by itself
+      const silent = transmission.activity === 'tune' ? null : ENDED_BY_STATION
+      over()
+      error.value = (status.end === null ? null : endMessage(status.end)) ?? silent
     }
   }
 
@@ -281,8 +353,8 @@ export const useTransmitStore = defineStore('transmit', () => {
   watch(() => control.transmitStatus, agentSaid, {flush: 'sync'})
   // Closed or replaced: what was asked on the previous channel is over
   watch(() => control.dataChannel, () => {
-    rest()
-    microphone.close()
+    over()
+    closeDevices()
   }, {flush: 'sync'})
   watch(() => preferences.micGainDb, (db) => microphone.setGain(db), {flush: 'sync'})
 

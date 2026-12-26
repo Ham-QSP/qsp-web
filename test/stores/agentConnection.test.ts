@@ -289,13 +289,13 @@ test('a transceiver in error stops the transmission before the connection is clo
 })
 
 test.each([
-  ['disconnected', 'live'],
-  ['failed', 'ended'],
-] as const)('a connection that becomes %s stops the transmission', async (state, microphone) => {
+  ['disconnected', 'live', false],
+  ['failed', 'ended', true],
+] as const)('a connection that becomes %s stops the transmission', async (state, microphone, terminated) => {
   const {pc, orders, browser, workers} = await transmitThroughAgent()
   pc.becomes(state)
   expect(orders.slice(1)).toEqual([stopped])
-  expect(workers[0].terminated).toBe(true)
+  expect(workers[0].terminated).toBe(terminated)
   expect(browser.tracks[0].readyState).toBe(microphone)
 })
 

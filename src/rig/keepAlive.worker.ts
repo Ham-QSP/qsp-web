@@ -21,6 +21,8 @@
  */
 const KEEP_ALIVE_INTERVAL_MS = 250
 
+// At once, to say that the worker runs
+self.postMessage(null)
 setInterval(() => self.postMessage(null), KEEP_ALIVE_INTERVAL_MS)
 
 export {}

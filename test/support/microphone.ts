@@ -115,7 +115,7 @@ export function installFakeMicrophone() {
   return fake
 }
 
-/** Workers that never run: the test ticks for them. */
+/** Workers that never run: they say that they are ready, then the test ticks for them. */
 export class FakeWorker {
   onmessage: ((event: object) => void) | null = null
   onerror: ((event: object) => void) | null = null
@@ -132,13 +132,16 @@ export class FakeWorker {
   }
 }
 
-export function installFakeWorker(): {workers: FakeWorker[]} {
+export function installFakeWorker() {
   const workers: FakeWorker[] = []
+  /** `loads` is set to false by a test to leave the next workers without a sign of life. */
+  const fake = {workers, loads: true}
   vi.stubGlobal('Worker', class extends FakeWorker {
     constructor(url: URL, options: WorkerOptions) {
       super(url, options)
       workers.push(this)
+      if (fake.loads) queueMicrotask(() => this.tick())
     }
   })
-  return {workers}
+  return fake
 }

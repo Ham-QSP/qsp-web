@@ -15,23 +15,60 @@
     along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+/** How long the worker has to load and run. */
+export const WORKER_START_TIMEOUT_MS = 3000
+
+export interface KeepAliveClock {
+  /** Settles once the worker runs; rejects when it cannot, or when it is stopped before. */
+  ready: Promise<void>
+  /** It ticks no more, and will not again. */
+  readonly stopped: boolean
+  stop: () => void
+}
+
 /**
- * Calls `send` every 250 ms, in a page in the background too, until the returned function is called. Throws when the
- * browser refuses the worker; `failed` is called when it cannot be loaded or stops on an error.
+ * Calls `tick` every 250 ms, in a page in the background too, from the time the worker runs until it is stopped.
+ * `failed` is called when it stops by itself: refused by the browser, not loaded, or on an error.
  */
-export function startKeepAlive(send: () => void, failed: () => void = () => {}): () => void {
-  const worker = new Worker(new URL('./keepAlive.worker.ts', import.meta.url), {type: 'module'})
+export function startKeepAlive(tick: () => void, failed: () => void): KeepAliveClock {
+  let worker: Worker | undefined
   let stopped = false
-  // A tick already on its way when the worker is stopped is dropped
-  worker.onmessage = () => {
-    if (!stopped) send()
-  }
-  worker.onerror = (event) => {
-    console.error('The keep-alive worker failed', event.message)
-    if (!stopped) failed()
-  }
-  return () => {
+  let running!: () => void
+  let refuse!: (cause: Error) => void
+  const ready = new Promise<void>((resolve, reject) => {
+    running = resolve
+    refuse = reject
+  })
+  // Nobody may be waiting for it when it fails
+  ready.catch(() => {})
+
+  const stop = () => {
+    if (stopped) return
     stopped = true
-    worker.terminate()
+    clearTimeout(timer)
+    worker?.terminate()
+    refuse(new Error('The keep-alive is stopped'))
   }
+  const fail = (cause: unknown) => {
+    if (stopped) return
+    console.error('The keep-alive worker failed', cause)
+    stop()
+    failed()
+  }
+  const timer = setTimeout(() => fail('it did not start'), WORKER_START_TIMEOUT_MS)
+
+  try {
+    worker = new Worker(new URL('./keepAlive.worker.ts', import.meta.url), {type: 'module'})
+    worker.onmessage = () => {
+      // A tick already on its way when the worker is stopped is dropped
+      if (stopped) return
+      clearTimeout(timer)
+      running()
+      tick()
+    }
+    worker.onerror = (event) => fail(event.message)
+  } catch (e) {
+    fail(e)
+  }
+  return {ready, stop, get stopped() { return stopped }}
 }
