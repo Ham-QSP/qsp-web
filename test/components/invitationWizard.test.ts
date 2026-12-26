@@ -18,7 +18,7 @@
 import {beforeEach, expect, test, vi} from 'vitest'
 import {flushPromises} from '@vue/test-utils'
 import type {Pinia} from 'pinia'
-import {VCard} from 'vuetify/components'
+import {VCard, VSelect} from 'vuetify/components'
 import InvitationWizard from '@/components/settings/station/InvitationWizard.vue'
 import {useStationsStore} from '@/stores/stations'
 import {button, element, field, mountApp, useTestPinia} from '../support/app'
@@ -136,4 +136,15 @@ test('back and reopening start again from the first step', async () => {
   await wrapper.setProps({modelValue: true})
   await flushPromises()
   expect(text()).toContain('Sends a link to a person')
+})
+
+test('an invitation can give any of the three roles', async () => {
+  const wrapper = await open()
+  await choose('Invitation by link')
+  const select = wrapper.findComponent(VSelect)
+  expect((select.props('items') as {title: string}[]).map((item) => item.title)).toEqual(['Owner', 'Transmitter', 'Member'])
+  select.vm.$emit('update:modelValue', 'TRANSMITTER')
+  await flushPromises()
+  await press('Create link')
+  expect(stations.createInvitation).toHaveBeenCalledWith('s1', expect.objectContaining({kind: 'LINK', role: 'TRANSMITTER'}))
 })

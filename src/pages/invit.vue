@@ -89,7 +89,7 @@ import {useRouter} from 'vue-router'
 import {useAuthentStore} from '@/stores/authent'
 import {useStationsStore} from '@/stores/stations'
 import type {InvitationDetail, InvitationPreview} from '@/components/settings/station/Invitation'
-import type {StationRole} from '@/components/settings/station/Station'
+import {roleTitle, type StationRole} from '@/components/settings/station/Station'
 import {clearInvitationCode, readInvitationCode} from '@/utils/invitationCode'
 
 definePage({meta: {requiresAuth: false}})
@@ -109,7 +109,7 @@ const errorMessage = ref('')
 const signedIn = computed(() => authent.isAuthenticated())
 
 function roleText(role: StationRole): string {
-  return role === 'OWNER' ? 'an owner' : 'a member'
+  return role === 'OWNER' ? 'an owner' : `a ${roleTitle(role).toLowerCase()}`
 }
 
 function status(error: unknown): number | undefined {

@@ -20,6 +20,9 @@ import {
   AgentSubsystem,
   RigFunction,
   RigLevel,
+  RigTransmitAction,
+  RigTransmitEnd,
+  RigTransmitState,
   RigVfoMode,
   RigVfoOperation,
   SubsystemState,
@@ -259,4 +262,128 @@ test.each([-1000, -2000])('a step of %i from 1 kHz does not go to zero or under'
   store.increaseFrequency(step)
   expect(store.vfoState?.frequency).toBe(1000)
   expect(agent.sent()).toHaveLength(1)
+})
+
+describe('the transmit state', () => {
+  const state = (value: object) => receive({case: 'transmitStateMessage', value})
+  const receiving = {activity: 'receive', own: false, end: null, since: null}
+
+  test('it starts at receive, without a connection too', () => {
+    expect(store.transmitStatus).toEqual(receiving)
+    store.unregisterDataChannel()
+    expect(store.transmitStatus).toEqual(receiving)
+  })
+
+  test.each([
+    [RigTransmitState.TRANSMIT, 'transmit'],
+    [RigTransmitState.TUNE, 'tune'],
+    [RigTransmitState.RECEIVE, 'receive'],
+  ] as const)('the state %s of the agent is shown as %s', async (protoState, activity) => {
+    await state({state: protoState, own: true})
+    expect(store.transmitStatus).toMatchObject({activity, own: true, end: null})
+  })
+
+  test('it tells when the transmission began, and the time stays while it goes on', async () => {
+    vi.useFakeTimers()
+    try {
+      vi.setSystemTime(1_000)
+      await state({state: RigTransmitState.TRANSMIT})
+      vi.setSystemTime(5_000)
+      await state({state: RigTransmitState.TRANSMIT, own: true})
+      expect(store.transmitStatus.since).toBe(1_000)
+      await state({state: RigTransmitState.RECEIVE})
+      expect(store.transmitStatus.since).toBeNull()
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  test('the cause of the end is kept', async () => {
+    await state({state: RigTransmitState.RECEIVE, own: true, end: RigTransmitEnd.TIME_LIMIT})
+    expect(store.transmitStatus).toEqual({activity: 'receive', own: true, end: RigTransmitEnd.TIME_LIMIT, since: null})
+  })
+
+  test('a state the client does not know changes nothing', async () => {
+    await state({state: RigTransmitState.TRANSMIT, own: true})
+    await state({state: RigTransmitState.UNSPECIFIED})
+    await state({state: 99})
+    expect(store.transmitStatus.activity).toBe('transmit')
+  })
+
+  test('the disconnection puts it back to receive', async () => {
+    await state({state: RigTransmitState.TRANSMIT, own: true})
+    store.unregisterDataChannel()
+    expect(store.transmitStatus).toEqual(receiving)
+  })
+
+  test('a new connection starts at receive', async () => {
+    await state({state: RigTransmitState.TRANSMIT, own: true})
+    store.registerDataChannel(fakeDataChannel().channel)
+    expect(store.transmitStatus).toEqual(receiving)
+  })
+
+  test('sending a request never changes it: only the agent does', () => {
+    store.sendTransmit(RigTransmitAction.START)
+    expect(store.transmitStatus).toEqual(receiving)
+  })
+})
+
+describe('the transmit commands', () => {
+  test.each([
+    RigTransmitAction.START, RigTransmitAction.KEEP_ALIVE, RigTransmitAction.STOP, RigTransmitAction.TUNE,
+  ])('the action %s goes to the agent', (action) => {
+    store.sendTransmit(action)
+    expect(agent.last()).toMatchObject({case: 'transmitCommandMessage', value: {action}})
+  })
+
+  test.each([['pwr', RigLevel.RF_POWER], ['cmp', RigLevel.COMPRESSOR]] as const)('the level %s is sent', (control, level) => {
+    store.setTransmitLevel(control, 0.4)
+    expect(agent.last()).toMatchObject({case: 'levelMessage', value: {level, value: expect.closeTo(0.4)}})
+  })
+
+  test.each([['cmp', RigFunction.COMPRESSOR], ['tun', RigFunction.TUNER]] as const)('the function %s is sent', (control, rigFunction) => {
+    store.setTransmitFunction(control, true)
+    expect(agent.last()).toMatchObject({case: 'functionMessage', value: {function: rigFunction, enabled: true}})
+  })
+
+  test('without an open channel nothing is sent', () => {
+    store.unregisterDataChannel()
+    const before = agent.sent().length
+    store.sendTransmit(RigTransmitAction.STOP)
+    store.setTransmitLevel('pwr', 0.5)
+    store.setTransmitFunction('tun', false)
+    expect(agent.sent()).toHaveLength(before)
+  })
+})
+
+describe('the transmit capabilities', () => {
+  test('they are mapped, and the receiver does not take the transmit levels', async () => {
+    await receive({
+      case: 'rigCapabilitiesMessage',
+      value: {
+        levels: [
+          {level: RigLevel.RF_POWER, readable: true, settable: true, min: 0, max: 1, step: 0.01},
+          {level: RigLevel.COMPRESSOR, readable: true, settable: false, min: 0, max: 1, step: 0},
+        ],
+        functions: [{function: RigFunction.TUNER, readable: true, settable: true}],
+        transmit: {allowed: true, timeLimitSeconds: 180, tune: true},
+      },
+    })
+    expect(store.transceiverCapabilities?.transmit).toMatchObject({
+      allowed: true, timeLimitSeconds: 180, tune: true,
+      levels: {pwr: {settable: true, max: 1}, cmp: {settable: false}},
+      functions: {tun: {settable: true}},
+    })
+    expect(store.transceiverCapabilities?.receiver.levels).toEqual({})
+  })
+
+  test('a rig without PTT has none, so no setting is offered', async () => {
+    await receive({case: 'rigCapabilitiesMessage', value: {modelName: 'RX only'}})
+    expect(store.transceiverCapabilities?.transmit).toBeNull()
+  })
+
+  test('the transmit levels the agent reports are not taken for receiver levels', async () => {
+    await receive({case: 'levelMessage', value: {level: RigLevel.RF_POWER, value: 0.5}})
+    expect(store.receiverState.levels).toEqual({})
+  })
 })

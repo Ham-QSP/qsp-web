@@ -150,3 +150,11 @@ test('without a code the page says so', async () => {
   await open()
   expect(text()).toContain('No invitation code. Open the link you received.')
 })
+
+test('a transmitter invitation is said', async () => {
+  signIn()
+  vi.mocked(stations.lookupInvitation).mockResolvedValue({...detail, role: 'TRANSMITTER', currentRole: 'TRANSMITTER'})
+  await open()
+  expect(text()).toContain('as a transmitter.')
+  expect(text()).toContain('You are already a transmitter of this station.')
+})
