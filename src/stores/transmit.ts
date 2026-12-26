@@ -67,8 +67,11 @@ interface Stopped {
    * was confirmed: only its end is to come, which is told from the answer to a new request.
    */
   blocks: boolean
-  /** From then on its end is no longer expected: it may never come, and later answers are not to be taken for it. */
+  /** From then on its end is no longer expected: it may never come. */
   until: number
+  activity: Activity
+  /** Stopped because of an answer that may have been the one of another: it casts no doubt once its time has passed. */
+  dropped: boolean
 }
 
 /**
@@ -91,13 +94,25 @@ export const useTransmitStore = defineStore('transmit', () => {
   let request: {activity: Activity, wanted: boolean} | null = null
   /** From the oldest: the agent tells their ends in this order. */
   let stopped: Stopped[] = []
+  /** Never answered in time: the next confirmation may be the late one of these. Cleared by the next answer. */
+  let late: Activity[] = []
+  /**
+   * An end was never told in this connection, so an answer may always be the one of an older request. Whatever is
+   * dropped is then stopped too: one STOP too many is harmless, a missing one is not.
+   */
+  let unsure = false
   /** The chosen microphone that the last press could not look for: the next one says so. */
   let notFound: string | null = null
 
   /** The stopped transmissions whose end is still expected. */
   function awaited(): Stopped[] {
     const now = performance.now()
-    stopped = stopped.filter(({until}) => now < until)
+    const expired = stopped.filter(({until}) => now >= until)
+    if (expired.length > 0) {
+      unsure = true
+      late.push(...expired.filter(({blocks, dropped}) => blocks && !dropped).map(({activity}) => activity))
+      stopped = stopped.filter(({until}) => now < until)
+    }
     return stopped
   }
 
@@ -124,18 +139,29 @@ export const useTransmitStore = defineStore('transmit', () => {
     return going
   }
 
-  /** Only when the agent said for sure that this transmission ended, or when its channel is gone: sends no stop. */
+  /** The agent said that this transmission ended. It is stopped all the same when that may be about an older one. */
   function over() {
-    forget()
+    if (forget() && unsure) send(RigTransmitAction.STOP)
+    late = []
   }
 
-  function stopNow() {
+  /** The agent told an end that may be the one of an older transmission: the answers to this one may be to come. */
+  function drop() {
+    halt(true)
+    late = []
+  }
+
+  function halt(dropped: boolean) {
     const going = forget()
     if (!going) return
     send(RigTransmitAction.STOP)
     const now = performance.now()
     const answered = going.confirmed && now >= going.doubtfulUntil
-    stopped.push({blocks: !answered, until: now + CONFIRMATION_LIMIT_MS})
+    stopped.push({blocks: !answered, until: now + CONFIRMATION_LIMIT_MS, activity: going.activity, dropped})
+  }
+
+  function stopNow() {
+    halt(false)
   }
 
   /** Stops at once for a reason the gesture does not know. */
@@ -345,6 +371,8 @@ export const useTransmitStore = defineStore('transmit', () => {
     clock?.stop()
     clock = null
     stopped = []
+    late = []
+    unsure = false
     notFound = null
   }
 
@@ -384,8 +412,13 @@ export const useTransmitStore = defineStore('transmit', () => {
       } else if (!transmission.confirmed) {
         transmission.confirmed = true
         // Only one is on the air at a time. An end still expected was skipped, or this is about the older one
-        transmission.doubtfulUntil = Math.max(0, ...awaited().map(({until}) => until))
+        const older = awaited()
+        transmission.doubtfulUntil = Math.max(0, ...older.map(({until}) => until))
+        // A late confirmation is the one of a request of the same kind
+        if (late.includes(status.activity)) transmission.doubtfulUntil = performance.now() + CONFIRMATION_LIMIT_MS
+        if (older.length > 0) unsure = true
         stopped = []
+        late = []
       }
       return
     }
@@ -397,7 +430,7 @@ export const useTransmitStore = defineStore('transmit', () => {
     // This client did not ask for this end; a tuning, however, ends by itself
     const silent = transmission.activity === 'tune' ? null : ENDED_BY_STATION
     // Maybe the end of an older one: this one may still go on the air, so it is stopped too
-    if (performance.now() < transmission.doubtfulUntil || older) stopNow()
+    if (performance.now() < transmission.doubtfulUntil || older) drop()
     else over()
     error.value = (status.end === null ? null : endMessage(status.end)) ?? silent
   }
@@ -410,7 +443,7 @@ export const useTransmitStore = defineStore('transmit', () => {
       return
     }
     stopped.splice(older, 1)
-    stopNow()
+    drop()
   }
 
   /**
@@ -427,7 +460,7 @@ export const useTransmitStore = defineStore('transmit', () => {
   watch(() => control.transmitStatus, agentSaid, {flush: 'sync'})
   // Closed or replaced: what was asked on the previous channel is over
   watch(() => control.dataChannel, () => {
-    over()
+    forget()
     closeDevices()
   }, {flush: 'sync'})
   watch(() => preferences.micGainDb, (db) => microphone.setGain(db), {flush: 'sync'})
