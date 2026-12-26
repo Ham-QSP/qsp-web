@@ -15,12 +15,14 @@
     along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+import {markRaw} from 'vue'
 import {defineStore} from 'pinia'
 import {useAxiosStore} from "@/stores/Axios";
 import {AgentConnection, ConnectionProgress, type AgentSessionDetail, ConnectionState} from "@/components/agent/Signaling";
 import {QspServerInfo} from "@/components/login/QspServerInfo";
 import {useAgentControlStore} from "@/stores/agentControl";
 import {usePreferencesStore} from "@/stores/preferences";
+import {useTransmitStore} from "@/stores/transmit";
 import {noSubsystems, removeAllChildren, transceiverFailed, transceiverSilent} from "@/rig/subsystemStatus";
 
 /** How long the agent has, once the session is open, to give the capabilities of its transceiver. */
@@ -30,11 +32,14 @@ export const useAgentConnectionStore = defineStore('agentConnection', {
   state: () => {
     const agentConnectionState = ref<AgentConnection>(new AgentConnection())
     const peerConnection = ref<RTCPeerConnection | null>(null)
+    /** Sends the voice to the agent: without a track until the first transmission. */
+    const audioSender = ref<RTCRtpSender | null>(null)
 
     return {axiosStore: useAxiosStore(),
       agentControlStore: useAgentControlStore(),
       agentConnectionState,
-      peerConnection}
+      peerConnection,
+      audioSender}
   },
   actions: {
     signalingUrl(path: string): string {
@@ -118,7 +123,11 @@ export const useAgentConnectionStore = defineStore('agentConnection', {
           if (!this.agentConnectionState.progress.sessionEstablished) this.watchTransceiverAnswer(pc);
           this.agentConnectionState.progress.sessionEstablished = true;
           this.changeConnectionState(ConnectionState.CONNECTED);
+        } else if (pc.connectionState === "disconnected") {
+          // It may come back, but the agent does not wait for it to cut a transmission
+          useTransmitStore().interrupted();
         } else if (pc.connectionState === "failed") {
+          useTransmitStore().disconnect();
           this.changeConnectionState(ConnectionState.FAILED);
         }
       };
@@ -158,7 +167,7 @@ export const useAgentConnectionStore = defineStore('agentConnection', {
         }
       };
 
-      pc.addTransceiver("audio", {direction: "sendrecv"});
+      this.audioSender = markRaw(pc.addTransceiver("audio", {direction: "sendrecv"}).sender);
 
       pc.createOffer()
         .then((d) => pc.setLocalDescription(d))
@@ -188,6 +197,7 @@ export const useAgentConnectionStore = defineStore('agentConnection', {
      * cause.
      */
     failConnection(pc: RTCPeerConnection) {
+      useTransmitStore().disconnect();
       pc.close();
       removeAllChildren(document.getElementById("remoteTracks"));
       this.changeConnectionState(ConnectionState.FAILED);
@@ -197,6 +207,8 @@ export const useAgentConnectionStore = defineStore('agentConnection', {
       console.log("New connection state: " + newState);
     },
     disconnectFromAgent() {
+      // First, while the agent can still be told to stop
+      useTransmitStore().disconnect();
       this.changeConnectionState(ConnectionState.DISCONNECTING)
 
       // Close the peer connection
@@ -204,6 +216,7 @@ export const useAgentConnectionStore = defineStore('agentConnection', {
         this.peerConnection.close();
         this.peerConnection = null;
       }
+      this.audioSender = null;
 
       // Remove all audio elements from the DOM
       removeAllChildren(document.getElementById("remoteTracks"));

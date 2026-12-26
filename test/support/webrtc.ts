@@ -17,6 +17,18 @@
 
 import {vi} from 'vitest'
 
+/** The sender of the voice: it keeps the track it was given, once `ready` lets it. */
+export class FakeSender {
+  track: MediaStreamTrack | null = null
+  /** Set by a test to hold back, or to refuse, the replacement of the track. */
+  ready: Promise<void> = Promise.resolve()
+
+  async replaceTrack(track: MediaStreamTrack | null) {
+    await this.ready
+    this.track = track
+  }
+}
+
 /** A peer connection the test drives: nothing leaves the machine. */
 export class FakePeerConnection {
   localDescription: {sdp: string} | null = null
@@ -42,7 +54,11 @@ export class FakePeerConnection {
     return this.dataChannel
   }
 
-  addTransceiver() {}
+  sender = new FakeSender()
+
+  addTransceiver() {
+    return {sender: this.sender}
+  }
 
   async createOffer() {
     return {type: 'offer', sdp: 'client-sdp'}

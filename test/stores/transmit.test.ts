@@ -1,0 +1,590 @@
+/*
+    Copyright (C) 2026 Florian MAZEN
+
+    This program is free software: you can redistribute it and/or modify
+    it under the terms of the GNU Affero General Public License as
+    published by the Free Software Foundation, either version 3 of the
+    License, or (at your option) any later version.
+
+    This program is distributed in the hope that it will be useful,
+    but WITHOUT ANY WARRANTY; without even the implied warranty of
+    MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+    GNU Affero General Public License for more details.
+
+    You should have received a copy of the GNU Affero General Public License
+    along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+import {afterEach, beforeEach, describe, expect, test, vi} from 'vitest'
+import {RigTransmitAction, RigTransmitEnd, RigTransmitState} from '@ham-qsp/proto-files'
+import {useAgentConnectionStore} from '@/stores/AgentConnection'
+import {useAgentControlStore} from '@/stores/agentControl'
+import {usePreferencesStore} from '@/stores/preferences'
+import {MICROPHONE_READY, useTransmitStore, VOICE_TAIL_MS} from '@/stores/transmit'
+import {useTestPinia} from '../support/app'
+import {fakeDataChannel, transceiverBytes} from '../support/agent'
+import {installFakeMicrophone, installFakeWorker} from '../support/microphone'
+import {FakeSender} from '../support/webrtc'
+
+const {START, KEEP_ALIVE, STOP, TUNE} = RigTransmitAction
+const {RECEIVE, TRANSMIT} = RigTransmitState
+
+let store: ReturnType<typeof useTransmitStore>
+let control: ReturnType<typeof useAgentControlStore>
+let agent: ReturnType<typeof fakeDataChannel>
+let browser: ReturnType<typeof installFakeMicrophone>
+let workers: ReturnType<typeof installFakeWorker>['workers']
+let sender: FakeSender
+
+beforeEach(async () => {
+  vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout', 'performance', 'Date']})
+  for (const level of ['log', 'debug', 'warn', 'error'] as const) vi.spyOn(console, level).mockImplementation(() => {})
+  localStorage.clear()
+  browser = installFakeMicrophone()
+  workers = installFakeWorker().workers
+  useTestPinia()
+  store = useTransmitStore()
+  control = useAgentControlStore()
+  agent = fakeDataChannel()
+  control.registerDataChannel(agent.channel)
+  control.transceiverCapabilities = {transmit: {allowed: true, timeLimitSeconds: 180, tune: true, levels: {}, functions: {}}} as never
+  sender = new FakeSender()
+  useAgentConnectionStore().audioSender = sender as never
+  await usePreferencesStore().refreshDevices()
+})
+
+afterEach(() => {
+  store.$dispose()
+  vi.useRealTimers()
+})
+
+/** The transmit commands the agent received, in order. */
+const sent = () => agent.sent().flatMap(({message}) => {
+  const said = message.case === 'transceiver' ? message.value.transceiverMessage : undefined
+  return said?.case === 'transmitCommandMessage' ? [said.value.action] : []
+})
+/** Those without the keep-alives. */
+const orders = () => sent().filter((action) => action !== KEEP_ALIVE)
+const says = (value: object) => control.messageReceived(transceiverBytes({case: 'transmitStateMessage', value}))
+const onTheAir = () => says({state: TRANSMIT, own: true})
+const settled = () => vi.advanceTimersByTimeAsync(0)
+const wait = (ms: number) => vi.advanceTimersByTimeAsync(ms)
+const keptAlive = () => workers.some((worker) => !worker.terminated)
+const live = () => browser.contexts.some((context) => context.sent.enabled && context.sent.readyState === 'live')
+
+async function hold() {
+  store.press()
+  await settled()
+}
+
+/** On the air, confirmed by the agent, the button held. */
+async function transmitting() {
+  await hold()
+  await onTheAir()
+  expect(orders()).toEqual([START])
+}
+
+/** On the air, confirmed by the agent, the button released: a short press. */
+async function latched() {
+  await transmitting()
+  store.release()
+}
+
+function expectAtRest() {
+  expect(keptAlive()).toBe(false)
+  expect(live()).toBe(false)
+}
+
+describe('the microphone', () => {
+  test('the chosen microphone is opened', async () => {
+    await usePreferencesStore().chooseInput('laptop')
+    await hold()
+    expect(browser.getUserMedia).toHaveBeenCalledExactlyOnceWith({audio: {
+      deviceId: {exact: 'laptop'}, echoCancellation: false, noiseSuppression: false, autoGainControl: false,
+    }})
+    expect(sender.track).toBe(browser.contexts[0].sent)
+    expect(sent()).toEqual([START])
+    expect(live()).toBe(true)
+  })
+
+  test('a microphone chosen meanwhile is used at the next press', async () => {
+    await transmitting()
+    await usePreferencesStore().chooseInput('laptop')
+    await settled()
+    expect(browser.getUserMedia).toHaveBeenCalledTimes(1)
+    await wait(1000)
+    store.release()
+    await wait(VOICE_TAIL_MS)
+    await says({state: RECEIVE, end: RigTransmitEnd.RELEASED})
+    await hold()
+    expect(browser.getUserMedia.mock.calls[1][0].audio.deviceId).toEqual({exact: 'laptop'})
+    expect(sender.track).toBe(browser.contexts[1].sent)
+    expect(orders()).toEqual([START, STOP, START])
+  })
+
+  test('a microphone unplugged on the air stops the transmission', async () => {
+    await latched()
+    browser.tracks[0].unplug()
+    expect(sent()).toEqual([START, STOP])
+    expect(store.error).toMatch(/microphone/i)
+    expectAtRest()
+    await wait(1000)
+    expect(orders()).toEqual([START, STOP])
+  })
+
+  test('a microphone unplugged at receive says nothing, and is opened again', async () => {
+    await latched()
+    store.press()
+    await wait(VOICE_TAIL_MS)
+    browser.tracks[0].unplug()
+    expect(store.error).toBeNull()
+    await hold()
+    expect(browser.getUserMedia).toHaveBeenCalledTimes(2)
+    expect(orders()).toEqual([START, STOP, START])
+  })
+
+  test('a release during the microphone request never transmits', async () => {
+    const request = browser.hold()
+    await hold()
+    store.release()
+    expect(store.error).toBeNull()
+    request.grant()
+    await wait(1000)
+    expect(sent()).toEqual([])
+    expect(store.error).toBe(MICROPHONE_READY)
+    expectAtRest()
+  })
+
+  test.each(['cancel', 'stopNow'] as const)('%s during the microphone request never transmits', async (stop) => {
+    const request = browser.hold()
+    await hold()
+    store[stop]()
+    request.grant()
+    await wait(1000)
+    expect(sent()).toEqual([])
+    expectAtRest()
+  })
+
+  test('a release while the track is being given to the connection never transmits', async () => {
+    let done!: () => void
+    sender.ready = new Promise((resolve) => { done = resolve })
+    await hold()
+    expect(sent()).toEqual([])
+    store.release()
+    done()
+    await wait(1000)
+    expect(sent()).toEqual([])
+    expect(store.error).toBe(MICROPHONE_READY)
+  })
+
+  test('the first press only asks for the microphone', async () => {
+    browser.permission = 'prompt'
+    await hold()
+    expect(sent()).toEqual([])
+    expect(store.error).toBe(MICROPHONE_READY)
+    expectAtRest()
+    // The button is still held: its release is nothing
+    await wait(1000)
+    store.release()
+    await wait(1000)
+    expect(sent()).toEqual([])
+    await hold()
+    expect(sent()).toEqual([START])
+    expect(store.error).toBeNull()
+    expect(browser.getUserMedia).toHaveBeenCalledTimes(1)
+  })
+
+  test('a press while the browser still asks does not transmit either', async () => {
+    browser.permission = 'prompt'
+    const request = browser.hold()
+    await hold()
+    store.release()
+    await hold()
+    request.grant()
+    await settled()
+    expect(sent()).toEqual([])
+    expect(store.error).toBe(MICROPHONE_READY)
+    expect(browser.getUserMedia).toHaveBeenCalledTimes(1)
+  })
+
+  test('the chosen microphone is found once the permission gives the names', async () => {
+    const preferences = usePreferencesStore()
+    const named = browser.devices
+    browser.permission = 'prompt'
+    browser.devices = [{kind: 'audioinput', deviceId: '', label: ''}]
+    await preferences.refreshDevices()
+    await preferences.chooseInput('usb')
+    const request = browser.hold()
+    await hold()
+    browser.devices = named
+    request.grant()
+    await settled()
+    expect(browser.getUserMedia.mock.calls.map(([{audio}]) => audio.deviceId)).toEqual([undefined, {exact: 'usb'}])
+    expect(browser.tracks[0].readyState).toBe('ended')
+    expect(sender.track).toBe(browser.contexts[1].sent)
+    expect(sent()).toEqual([])
+  })
+
+  test.each([
+    ['NotAllowedError', 'Microphone access was refused.'],
+    ['NotFoundError', 'No microphone found.'],
+    ['NotReadableError', 'The microphone could not be opened.'],
+  ])('a microphone that fails with %s gives a message, and nothing is sent', async (name, message) => {
+    const request = browser.hold()
+    await hold()
+    request.refuse(name)
+    await settled()
+    expect(store.error).toBe(message)
+    expect(sent()).toEqual([])
+    expectAtRest()
+    // The next press tries again
+    await hold()
+    expect(sent()).toEqual([START])
+  })
+
+  test('a track the connection refuses gives a message, and nothing is sent', async () => {
+    sender.ready = Promise.reject(new Error('closed'))
+    await hold()
+    expect(store.error).not.toBeNull()
+    expect(sent()).toEqual([])
+    expectAtRest()
+  })
+
+  test('a microphone lost while it is given to the connection does not transmit', async () => {
+    let done!: () => void
+    sender.ready = new Promise((resolve) => { done = resolve })
+    await hold()
+    browser.tracks[0].unplug()
+    done()
+    await settled()
+    expect(sent()).toEqual([])
+    expect(store.error).toMatch(/microphone/i)
+  })
+
+  test('it is muted at receive, and the gain follows the preference', async () => {
+    usePreferencesStore().setMicGain(20)
+    await latched()
+    expect(browser.contexts[0].gain.gain.value).toBeCloseTo(10)
+    usePreferencesStore().setMicGain(-20)
+    expect(browser.contexts[0].gain.gain.value).toBeCloseTo(0.1)
+    store.press()
+    await wait(VOICE_TAIL_MS)
+    expect(live()).toBe(false)
+    expect(browser.tracks[0].readyState).toBe('live')
+  })
+})
+
+describe('the end of a transmission', () => {
+  test('the stop goes out 150 ms after the release, the voice and the keep alive with it', async () => {
+    await transmitting()
+    await wait(1000)
+    store.release()
+    await wait(149)
+    expect(orders()).toEqual([START])
+    expect(live()).toBe(true)
+    workers[0].tick()
+    expect(sent().at(-1)).toBe(KEEP_ALIVE)
+    await wait(1)
+    expect(orders()).toEqual([START, STOP])
+    expectAtRest()
+    workers[0].tick()
+    expect(sent().at(-1)).toBe(STOP)
+  })
+
+  test('a late timer of a page in the background does not hold the stop back', async () => {
+    await transmitting()
+    store.cancel()
+    const now = performance.now()
+    vi.spyOn(performance, 'now').mockReturnValue(now + VOICE_TAIL_MS)
+    workers[0].tick()
+    expect(sent()).toEqual([START, STOP])
+    await wait(1000)
+    expect(sent()).toEqual([START, STOP])
+  })
+
+  test('a short press stays on the air until the next press', async () => {
+    await latched()
+    await wait(60_000)
+    expect(orders()).toEqual([START])
+    store.cancel()
+    await wait(1000)
+    expect(orders()).toEqual([START])
+    store.press()
+    store.release()
+    await wait(VOICE_TAIL_MS)
+    expect(orders()).toEqual([START, STOP])
+  })
+
+  test('a press during the end of the voice goes on with the same transmission', async () => {
+    await transmitting()
+    await wait(1000)
+    store.release()
+    await wait(100)
+    await hold()
+    await wait(1000)
+    expect(orders()).toEqual([START])
+    expect(keptAlive()).toBe(true)
+    expect(live()).toBe(true)
+    store.release()
+    await wait(VOICE_TAIL_MS)
+    expect(orders()).toEqual([START, STOP])
+    expectAtRest()
+  })
+
+  test('stopNow does not wait', async () => {
+    await latched()
+    store.stopNow()
+    expect(sent()).toEqual([START, STOP])
+    expectAtRest()
+    store.stopNow()
+    expect(sent()).toEqual([START, STOP])
+  })
+
+  test('stopNow during the end of the voice stops once', async () => {
+    await transmitting()
+    store.cancel()
+    store.stopNow()
+    await wait(1000)
+    expect(sent()).toEqual([START, STOP])
+  })
+
+  test('pagehide stops the transmission at once', async () => {
+    await latched()
+    window.dispatchEvent(new Event('pagehide'))
+    expect(sent()).toEqual([START, STOP])
+    expectAtRest()
+  })
+
+  test('a transmission the agent never confirmed is stopped all the same', async () => {
+    await hold()
+    await wait(1000)
+    store.release()
+    await wait(VOICE_TAIL_MS)
+    expect(orders()).toEqual([START, STOP])
+  })
+
+  test('a control channel that closes puts everything at rest and closes the microphone', async () => {
+    await latched()
+    control.unregisterDataChannel()
+    expectAtRest()
+    expect(browser.tracks[0].readyState).toBe('ended')
+  })
+
+  test('a disconnection during the microphone request leaves it closed', async () => {
+    const request = browser.hold()
+    await hold()
+    store.disconnect()
+    request.grant()
+    await wait(1000)
+    expect(sent()).toEqual([])
+    expect(store.error).toBeNull()
+    expect(browser.tracks[0].readyState).toBe('ended')
+  })
+})
+
+describe('the keep alive', () => {
+  test('the keep alive runs in a worker', async () => {
+    await latched()
+    expect(workers).toHaveLength(1)
+    expect(String(workers[0].url)).toContain('keepAlive.worker')
+    expect(workers[0].options).toEqual({type: 'module'})
+    workers[0].tick()
+    workers[0].tick()
+    expect(sent()).toEqual([START, KEEP_ALIVE, KEEP_ALIVE])
+  })
+
+  test('the worker ticks every 250 ms', async () => {
+    vi.useFakeTimers({toFake: ['setInterval', 'clearInterval']})
+    const post = vi.spyOn(self, 'postMessage').mockImplementation(() => {})
+    await import('@/rig/keepAlive.worker')
+    post.mockClear()
+    vi.advanceTimersByTime(1000)
+    expect(post).toHaveBeenCalledTimes(4)
+  })
+
+  test('without a worker nothing is transmitted', async () => {
+    vi.stubGlobal('Worker', class { constructor() { throw new Error('blocked') } })
+    await hold()
+    expect(sent()).toEqual([])
+    expect(store.error).not.toBeNull()
+    expect(live()).toBe(false)
+  })
+
+  test('a worker that fails stops the transmission', async () => {
+    await latched()
+    workers[0].onerror!({message: 'not found'})
+    expect(sent()).toEqual([START, STOP])
+    expect(store.error).not.toBeNull()
+    expectAtRest()
+  })
+})
+
+describe('what the agent says', () => {
+  test.each([
+    ['the time limit', {state: RECEIVE, end: RigTransmitEnd.TIME_LIMIT}, 'Transmission stopped: time limit reached'],
+    ['a normal end', {state: RECEIVE, end: RigTransmitEnd.RELEASED}, null],
+    ['another client on the air', {state: TRANSMIT, own: false}, null],
+  ])('%s puts a held transmission at rest, without a new start', async (_, message, error) => {
+    await transmitting()
+    await says(message)
+    expectAtRest()
+    expect(store.error).toBe(error)
+    await wait(1000)
+    store.release()
+    await wait(1000)
+    expect(sent()).toEqual([START])
+    await hold()
+    expect(orders()).toEqual([START, START])
+  })
+
+  test('a refusal puts it at rest, with its cause', async () => {
+    await hold()
+    await says({state: RECEIVE, end: RigTransmitEnd.REFUSED_BUSY})
+    expect(store.error).toBe('The radio is busy')
+    expectAtRest()
+    await wait(1000)
+    store.release()
+    await wait(1000)
+    expect(sent()).toEqual([START])
+  })
+
+  test('the same refusal twice is told twice', async () => {
+    for (let i = 0; i < 2; i++) {
+      await hold()
+      expect(store.error).toBeNull()
+      await says({state: TRANSMIT, own: false, end: RigTransmitEnd.REFUSED_BUSY})
+      expect(store.error).toBe('The radio is busy')
+      expectAtRest()
+    }
+  })
+
+  test('a radio that fails to transmit puts it at rest', async () => {
+    await hold()
+    await says({state: RECEIVE, end: RigTransmitEnd.RIG_ERROR})
+    expect(store.error).toBe('The radio failed to transmit')
+    expectAtRest()
+  })
+
+  test('the transmission of another client never moves the gesture', async () => {
+    await says({state: TRANSMIT, own: false})
+    await hold()
+    await says({state: RECEIVE, own: false, end: RigTransmitEnd.TIME_LIMIT})
+    expect(store.error).toBeNull()
+    expect(keptAlive()).toBe(true)
+    await onTheAir()
+    store.release()
+    await wait(1000)
+    expect(orders()).toEqual([START])
+    expect(keptAlive()).toBe(true)
+  })
+
+  test('the late end of the previous transmission does not cut the new one', async () => {
+    await latched()
+    store.stopNow()
+    await hold()
+    await says({state: RECEIVE, end: RigTransmitEnd.RELEASED})
+    expect(keptAlive()).toBe(true)
+    await onTheAir()
+    expect(keptAlive()).toBe(true)
+    expect(orders()).toEqual([START, STOP, START])
+  })
+
+  test('a transmission nobody holds any more is stopped', async () => {
+    await onTheAir()
+    expect(sent()).toEqual([STOP])
+  })
+})
+
+describe('the tuning', () => {
+  test('it is kept alive without the microphone, until the agent says it is done', async () => {
+    store.tune()
+    expect(sent()).toEqual([TUNE])
+    expect(browser.getUserMedia).not.toHaveBeenCalled()
+    await says({state: RigTransmitState.TUNE, own: true})
+    workers[0].tick()
+    expect(sent()).toEqual([TUNE, KEEP_ALIVE])
+    await says({state: RECEIVE, end: RigTransmitEnd.RELEASED})
+    expectAtRest()
+    expect(store.error).toBeNull()
+  })
+
+  test('a tuning that is over before its state was seen ends too', async () => {
+    store.tune()
+    await says({state: RECEIVE, end: RigTransmitEnd.RELEASED})
+    expectAtRest()
+  })
+
+  test('a press during a tuning stops it, and starts nothing', async () => {
+    store.tune()
+    await hold()
+    store.release()
+    await wait(1000)
+    expect(sent()).toEqual([TUNE, STOP])
+    expectAtRest()
+  })
+
+  test('it is not asked during a transmission', async () => {
+    await latched()
+    store.tune()
+    expect(sent()).toEqual([START])
+  })
+
+  test('the loss of the microphone does not stop it', async () => {
+    await latched()
+    store.stopNow()
+    await says({state: RECEIVE, end: RigTransmitEnd.RELEASED})
+    store.tune()
+    browser.tracks[0].unplug()
+    expect(sent()).toEqual([START, STOP, TUNE])
+    expect(keptAlive()).toBe(true)
+  })
+})
+
+describe('without what it takes', () => {
+  test('a client that may not transmit asks nothing', async () => {
+    control.transceiverCapabilities!.transmit!.allowed = false
+    await hold()
+    store.tune()
+    expect(sent()).toEqual([])
+    expect(browser.getUserMedia).not.toHaveBeenCalled()
+  })
+
+  test('a press stops what is on the air even when the right is gone', async () => {
+    await latched()
+    control.transceiverCapabilities = null
+    store.press()
+    await wait(VOICE_TAIL_MS)
+    expect(sent()).toEqual([START, STOP])
+  })
+
+  test('a new control channel does not take over the transmission of the previous one', async () => {
+    await latched()
+    const next = fakeDataChannel()
+    control.registerDataChannel(next.channel)
+    expectAtRest()
+    expect(next.sent()).toHaveLength(1)
+    expect(next.sent()[0].message.case).toBe('agent')
+  })
+
+  test('a control channel that is not open sends nothing', async () => {
+    Object.assign(agent.channel, {readyState: 'closing'})
+    await hold()
+    expect(sent()).toEqual([])
+    expect(browser.getUserMedia).not.toHaveBeenCalled()
+    expect(store.error).not.toBeNull()
+    expectAtRest()
+    store.tune()
+    expectAtRest()
+  })
+
+  test('a connection that is interrupted stops the transmission and starts none', async () => {
+    await latched()
+    store.interrupted()
+    expect(sent()).toEqual([START, STOP])
+    expect(store.error).toBe('Transmission stopped: connection to the station lost')
+    useAgentConnectionStore().peerConnection = {connectionState: 'disconnected'} as never
+    await hold()
+    expect(sent()).toEqual([START, STOP])
+    expectAtRest()
+  })
+})

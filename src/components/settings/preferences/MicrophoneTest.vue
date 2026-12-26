@@ -15,6 +15,7 @@
     along with this program.  If not, see <https://www.gnu.org/licenses/>.
 -->
 <script setup lang="ts">
+import {microphoneFailure, runAudioContext} from '@/rig/microphone'
 import {usePreferencesStore} from '@/stores/preferences'
 
 /**
@@ -49,13 +50,6 @@ function stop() {
   level.value = 0
 }
 
-function failureMessage(e: unknown): string {
-  const name = e instanceof Error ? e.name : ''
-  if (name === 'NotAllowedError' || name === 'SecurityError') return 'Microphone access was refused.'
-  if (name === 'NotFoundError' || name === 'OverconstrainedError') return 'No microphone found.'
-  return 'The microphone could not be opened.'
-}
-
 async function start() {
   stop()
   error.value = ''
@@ -67,7 +61,7 @@ async function start() {
   } catch (e) {
     if (mine !== generation) return
     console.warn('Microphone test could not start', e)
-    error.value = failureMessage(e)
+    error.value = microphoneFailure(e)
     running.value = false
     return
   }
@@ -82,6 +76,9 @@ async function start() {
     const analyser = audioContext.createAnalyser()
     analyser.fftSize = 1024
     audioContext.createMediaStreamSource(opened).connect(analyser)
+    // It may start suspended, and would then show no level at all
+    await runAudioContext(audioContext)
+    if (mine !== generation) return
     const samples = new Float32Array(analyser.fftSize)
     timer = setInterval(() => {
       analyser.getFloatTimeDomainData(samples)
@@ -89,6 +86,7 @@ async function start() {
       level.value = Math.min(100, Math.round(rms / FULL_SCALE_RMS * 100))
     }, LEVEL_INTERVAL_MS)
   } catch (e) {
+    if (mine !== generation) return
     console.warn('Microphone test could not measure the level', e)
     stop()
     error.value = 'The microphone could not be opened.'

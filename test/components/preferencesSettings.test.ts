@@ -33,7 +33,7 @@ let mediaDevices: EventTarget & {enumerateDevices: ReturnType<typeof vi.fn>, get
 let track: {stop: ReturnType<typeof vi.fn>}
 let context: {
   createMediaStreamSource: ReturnType<typeof vi.fn>, createAnalyser: ReturnType<typeof vi.fn>,
-  close: ReturnType<typeof vi.fn>, destination: object, source: {connect: ReturnType<typeof vi.fn>},
+  state: string, resume: ReturnType<typeof vi.fn>, close: ReturnType<typeof vi.fn>, destination: object, source: {connect: ReturnType<typeof vi.fn>},
 }
 let samples: number
 
@@ -60,6 +60,8 @@ beforeEach(() => {
   context = {
     createMediaStreamSource: vi.fn(() => source),
     createAnalyser: vi.fn(() => analyser),
+    state: 'running',
+    resume: vi.fn(async () => { context.state = 'running' }),
     close: vi.fn(async () => {}),
     destination: {},
     source,
@@ -135,6 +137,28 @@ test('the microphone test shows the input level without sending or playing it', 
   await flushPromises()
   expect(level()).toBe('100')
   expect(wrapper.text()).toContain('Stop test')
+})
+
+test('a suspended audio context is resumed for the test', async () => {
+  context.state = 'suspended'
+  await mountPage()
+  await button('Test microphone').trigger('click')
+  await flushPromises()
+  expect(context.resume).toHaveBeenCalledTimes(1)
+  signal(0.5)
+  vi.advanceTimersByTime(200)
+  await flushPromises()
+  expect(level()).toBe('100')
+})
+
+test('an audio context that does not start ends the test with a message', async () => {
+  context.state = 'suspended'
+  context.resume.mockRejectedValue(new Error('not allowed'))
+  await mountPage()
+  await button('Test microphone').trigger('click')
+  await flushPromises()
+  expect(document.body.textContent).toContain('The microphone could not be opened.')
+  expect(track.stop).toHaveBeenCalledTimes(1)
 })
 
 test('a second click stops the tracks and the audio context', async () => {
