@@ -35,9 +35,13 @@ export interface TransmitBadge {
 
 type TimeLimit = Pick<TransmitCapabilities, 'timeLimitSeconds'>
 
-/** The time left before the limit, in ms; null when there is nothing to count. */
+/**
+ * The time left before the limit, in ms; null when there is nothing to count. Only for the transmission of this client:
+ * one that connects while another transmits does not know since when.
+ */
 function timeLeft(status: TransmitStatus, capability: TimeLimit | null, now: number): number | null {
-  if (status.activity !== 'transmit' || status.since === null || !capability || capability.timeLimitSeconds <= 0) return null
+  if (status.activity !== 'transmit' || !status.own || status.since === null) return null
+  if (!capability || capability.timeLimitSeconds <= 0) return null
   return Math.max(0, status.since + capability.timeLimitSeconds * 1000 - now)
 }
 

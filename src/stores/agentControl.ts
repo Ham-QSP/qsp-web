@@ -476,7 +476,7 @@ export const useAgentControlStore = defineStore('agentControl', {
       this.dataChannel.send(toBinary(AgentControlMessageSchema, functionMessage));
       this.transmitSettings.functions[control] = enabled;
     },
-    // While the rig is on the air, the agent refuses another frequency, mode or band: none is sent nor shown
+    // While the rig is on the air, the agent refuses another frequency, mode, filter or band: none is sent nor shown
     setFrequency(frequency: number) {
       if (isOnTheAir(this.transmitStatus)) return;
       if (!isDataChannelReady(this.dataChannel, "set frequency")) {
@@ -532,6 +532,7 @@ export const useAgentControlStore = defineStore('agentControl', {
       }
     },
     setFilterWidth(width: number) {
+      if (isOnTheAir(this.transmitStatus)) return;
       if (!isDataChannelReady(this.dataChannel, "set filter width")) {
         return;
       }

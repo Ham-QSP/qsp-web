@@ -16,6 +16,7 @@
  */
 
 import type {Rect} from './displayHitTest'
+import {DIMMED_ALPHA} from './receiverBadge'
 
 /**
  * The badge of the receive filter on the display: a band-pass curve, wider or narrower with the filter, and the width
@@ -38,6 +39,8 @@ export interface FilterBadgeStyle {
   text: string
   /** From filterShapeRatio. */
   ratio: number
+  /** Shown lighter: the width cannot change for now. */
+  dimmed: boolean
   color: string
   fontFamily: string
 }
@@ -70,13 +73,13 @@ export function bandPassPath(ratio: number): string {
   return points.join(' ')
 }
 
-function drawBandPass(context: CanvasRenderingContext2D, left: number, top: number, ratio: number) {
+function drawBandPass(context: CanvasRenderingContext2D, left: number, top: number, ratio: number, alpha: number) {
   const curve = new Path2D(bandPassPath(ratio))
   context.save()
   context.translate(left, top)
-  context.globalAlpha = 0.25
+  context.globalAlpha = alpha * 0.25
   context.fill(curve)
-  context.globalAlpha = 1
+  context.globalAlpha = alpha
   context.lineWidth = 1.5
   context.lineJoin = 'round'
   context.stroke(curve)
@@ -84,7 +87,9 @@ function drawBandPass(context: CanvasRenderingContext2D, left: number, top: numb
 }
 
 export function drawFilterBadge(context: CanvasRenderingContext2D, layout: Rect, style: FilterBadgeStyle) {
+  const alpha = style.dimmed ? DIMMED_ALPHA : 1
   context.save()
+  context.globalAlpha = alpha
   context.strokeStyle = style.color
   context.fillStyle = style.color
   context.lineWidth = 2
@@ -92,7 +97,7 @@ export function drawFilterBadge(context: CanvasRenderingContext2D, layout: Rect,
   context.roundRect(layout.left + 1, layout.top + 1, layout.width - 2, layout.height - 2, 5)
   context.stroke()
 
-  drawBandPass(context, layout.left + ICON_PADDING, layout.top + (layout.height - ICON_HEIGHT) / 2, style.ratio)
+  drawBandPass(context, layout.left + ICON_PADDING, layout.top + (layout.height - ICON_HEIGHT) / 2, style.ratio, alpha)
 
   const textLeft = layout.left + ICON_PADDING + ICON_WIDTH
   context.font = `bold 13px ${style.fontFamily}`

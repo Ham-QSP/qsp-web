@@ -98,6 +98,13 @@ async function latched() {
   store.release()
 }
 
+/** The same, after another transmission. */
+async function latchedAgain() {
+  await hold()
+  await onTheAir()
+  store.release()
+}
+
 function expectAtRest() {
   expect(keptAlive()).toBe(false)
   expect(live()).toBe(false)
@@ -698,32 +705,82 @@ describe('a press before the previous request was answered', () => {
     expect(keptAlive()).toBe(true)
   })
 
-  test('answers that come after the limit never drop the new transmission without a stop', async () => {
+  // Nothing tells them from the answers to the new one: that one is given up, and stopped once it is on the air
+  test.each([
+    ['answers', async () => {
+      await onTheAir()
+      await says({state: RECEIVE, end: RigTransmitEnd.RELEASED})
+    }],
+    ['a refusal', () => says({state: RECEIVE, end: RigTransmitEnd.REFUSED_BUSY})],
+  ])('%s coming after the limit never leave the new transmission on the air', async (_, late) => {
     await unanswered()
     await wait(CONFIRMATION_LIMIT_MS)
     await hold()
-    // Those of the first one
-    await onTheAir()
-    await says({state: RECEIVE, end: RigTransmitEnd.RELEASED})
-    expect(orders()).toEqual([START, STOP, START, STOP])
-    expect(store.error).toBe('Transmission stopped by the station')
+    await late()
+    expect(store.error).not.toBeNull()
     expectAtRest()
-    // Those of the second one are still to come
-    await hold()
-    expect(orders()).toHaveLength(4)
     await onTheAir()
-    await says({state: RECEIVE, end: RigTransmitEnd.RELEASED})
-    await hold()
-    expect(orders().at(-1)).toBe(START)
+    expect(orders()).toEqual([START, STOP, START, STOP])
+    expectAtRest()
   })
 
-  test('a refusal that comes after the limit never drops the new transmission without a stop', async () => {
+  test.each([
+    ['tunings that end by themselves', async () => {
+      store.tune()
+      await settled()
+      await says({state: RigTransmitState.TUNE, own: true})
+      await says({state: RECEIVE, end: RigTransmitEnd.RELEASED})
+    }],
+    ['refusals', async () => {
+      await hold()
+      await says({state: RECEIVE, end: RigTransmitEnd.REFUSED_BUSY})
+      store.release()
+    }],
+  ])('an answer that never comes costs nothing to later %s', async (_, request) => {
     await unanswered()
     await wait(CONFIRMATION_LIMIT_MS)
+    for (let i = 0; i < 3; i++) {
+      await request()
+      expect(store.error ?? '').not.toMatch(/still ending/)
+    }
+    expect(orders()).toHaveLength(5)
+    expect(orders().filter((action) => action === STOP)).toHaveLength(1)
+  })
+
+  test('the end of a confirmed transmission is not expected for ever either', async () => {
+    await latched()
+    store.stopNow()
+    await wait(CONFIRMATION_LIMIT_MS)
+    await latchedAgain()
+    await says({state: RECEIVE, end: RigTransmitEnd.TIME_LIMIT})
     await hold()
-    await says({state: RECEIVE, end: RigTransmitEnd.REFUSED_BUSY})
+    expect(orders()).toEqual([START, STOP, START, START])
+  })
+
+  test('a transmission confirmed while an end was expected is no longer in doubt after the limit', async () => {
+    await latched()
+    store.stopNow()
+    await latchedAgain()
+    await wait(CONFIRMATION_LIMIT_MS)
+    await says({state: RECEIVE, end: RigTransmitEnd.TIME_LIMIT})
+    expect(orders()).toEqual([START, STOP, START])
+    await hold()
+    expect(orders().at(-1)).toBe(START)
+    expect(orders()).toHaveLength(4)
+  })
+
+  test('within the limit, a transmission in doubt that ends is stopped, and the next one waits', async () => {
+    await latched()
+    store.stopNow()
+    await latchedAgain()
+    await says({state: RECEIVE, end: RigTransmitEnd.RELEASED})
     expect(orders()).toEqual([START, STOP, START, STOP])
-    expectAtRest()
+    await hold()
+    expect(store.error).toMatch(/still ending/)
+    store.release()
+    await wait(CONFIRMATION_LIMIT_MS)
+    await hold()
+    expect(orders()).toEqual([START, STOP, START, STOP, START])
   })
 
   test('the refusal of a new transmission leaves the end of the previous one to come', async () => {
@@ -744,6 +801,51 @@ describe('a press before the previous request was answered', () => {
     await wait(CONFIRMATION_LIMIT_MS)
     await hold()
     expect(orders()).toEqual([START, STOP, START])
+  })
+})
+
+describe('a press that can only stop', () => {
+  test('it does nothing at rest', async () => {
+    expect(store.stop()).toBe(false)
+    await wait(1000)
+    expect(sent()).toEqual([])
+    expect(browser.getUserMedia).not.toHaveBeenCalled()
+  })
+
+  test.each([['confirmed', latched], ['not confirmed yet', async () => { await hold(); store.release() }]])(
+    'it stops a transmission %s at the end of the voice', async (_, transmit) => {
+      await transmit()
+      expect(store.stop()).toBe(true)
+      expect(orders()).toEqual([START])
+      await wait(VOICE_TAIL_MS)
+      expect(orders()).toEqual([START, STOP])
+      expectAtRest()
+    })
+
+  test('a second one during the end of the voice does not start again', async () => {
+    await latched()
+    store.stop()
+    await wait(100)
+    expect(store.stop()).toBe(true)
+    await wait(50)
+    expect(orders()).toEqual([START, STOP])
+  })
+
+  test('it stops a tuning at once', async () => {
+    store.tune()
+    await settled()
+    expect(store.stop()).toBe(true)
+    expect(sent()).toEqual([TUNE, STOP])
+  })
+
+  test('it gives up what waits for the microphone', async () => {
+    const request = browser.hold()
+    await hold()
+    expect(store.stop()).toBe(true)
+    request.grant()
+    await wait(1000)
+    expect(sent()).toEqual([])
+    expectAtRest()
   })
 })
 

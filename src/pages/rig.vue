@@ -210,6 +210,10 @@
   watch(() => agentControlStore.dataChannel, (channel) => {
     if (channel !== null) notify(null)
   })
+  // The connection card covers the TX badge: nothing latched must go on under it
+  watch(() => overlay.value !== null, (covered) => {
+    if (covered) transmitStore.stopNow()
+  })
   // Before the next page, whose code may take time to come
   onBeforeRouteLeave(() => transmitStore.stopNow())
 

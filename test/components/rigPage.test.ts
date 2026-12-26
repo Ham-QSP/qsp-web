@@ -22,6 +22,8 @@ import {createMemoryHistory, createRouter, RouterView} from 'vue-router'
 import {createVuetify} from 'vuetify'
 import {RigTransmitEnd, RigTransmitState} from '@ham-qsp/proto-files'
 import RigPage from '@/pages/rig.vue'
+import {ConnectionState} from '@/components/agent/Signaling'
+import {useAgentConnectionStore} from '@/stores/AgentConnection'
 import {useAgentControlStore} from '@/stores/agentControl'
 import {useOnlineAgentsStore} from '@/stores/onlineAgents'
 import {useStationsStore} from '@/stores/stations'
@@ -118,6 +120,20 @@ test('a new connection starts without the message of the previous one', async ()
   control.registerDataChannel(fakeDataChannel().channel)
   await flushPromises()
   expect(message()).toBeNull()
+})
+
+test('an overlay that comes over the display stops at once: TX is out of reach', async () => {
+  const connection = useAgentConnectionStore()
+  connection.agentConnectionState.state = ConnectionState.CONNECTED
+  Object.assign(connection.agentConnectionState.progress, {signaled: true, sessionEstablished: true, audioFlowing: true})
+  control.transceiverCapabilities = {rxFrequencyRanges: [], filters: [], receiver: {levels: {}, functions: {}, preampDb: [], attenuatorDb: []}, transmit: null} as never
+  await flushPromises()
+  expect(document.body.querySelector('.connection-card')).toBeNull()
+  const stop = vi.spyOn(transmit, 'stopNow').mockImplementation(() => {})
+  control.subsystems.statuses = {transceiver: null, audio: {state: 'error', errorMessage: 'No device'}} as never
+  await flushPromises()
+  expect(document.body.querySelector('.connection-card')).not.toBeNull()
+  expect(stop).toHaveBeenCalledTimes(1)
 })
 
 test('leaving the page stops at once, without waiting for the next page', async () => {

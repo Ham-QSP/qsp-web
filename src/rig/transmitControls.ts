@@ -67,7 +67,7 @@ export function receiving(): TransmitStatus {
   return {activity: 'receive', own: false, end: null, since: null}
 }
 
-/** Somebody transmits or tunes, this client or another: the frequency, the mode and the band cannot change. */
+/** Somebody transmits or tunes, this client or another: the frequency, the mode, the filter and the band cannot change. */
 export function isOnTheAir(status: TransmitStatus): boolean {
   return status.activity !== 'receive'
 }

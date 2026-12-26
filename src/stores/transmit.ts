@@ -54,8 +54,8 @@ interface Transmission {
   askedAt: number
   /** The agent said that this client is on the air. */
   confirmed: boolean
-  /** Its confirmation may be the one of an older transmission, so its end too. */
-  doubtful: boolean
+  /** Until when its confirmation may be the one of an older transmission, and its end too; 0 when it is its own. */
+  doubtfulUntil: number
   /** The stop to come, once the gesture asked for it. */
   tail: {timer: ReturnType<typeof setTimeout>, at: number} | null
 }
@@ -63,10 +63,12 @@ interface Transmission {
 /** A transmission whose STOP was sent, and whose end the agent has not told yet. */
 interface Stopped {
   /**
-   * Until when nothing new is sent, because the late answers of this one would be taken for those of the new one. 0
-   * when it was confirmed: only its end is to come, which is told from the answer to a new request.
+   * Nothing new is sent, because the late answers of this one would be taken for those of the new one. False when it
+   * was confirmed: only its end is to come, which is told from the answer to a new request.
    */
-  blocksUntil: number
+  blocks: boolean
+  /** From then on its end is no longer expected: it may never come, and later answers are not to be taken for it. */
+  until: number
 }
 
 /**
@@ -91,6 +93,13 @@ export const useTransmitStore = defineStore('transmit', () => {
   let stopped: Stopped[] = []
   /** The chosen microphone that the last press could not look for: the next one says so. */
   let notFound: string | null = null
+
+  /** The stopped transmissions whose end is still expected. */
+  function awaited(): Stopped[] {
+    const now = performance.now()
+    stopped = stopped.filter(({until}) => now < until)
+    return stopped
+  }
 
   /** Whether the message went out. */
   function send(action: RigTransmitAction): boolean {
@@ -124,8 +133,9 @@ export const useTransmitStore = defineStore('transmit', () => {
     const going = forget()
     if (!going) return
     send(RigTransmitAction.STOP)
-    const answered = going.confirmed && !going.doubtful
-    stopped.push({blocksUntil: answered ? 0 : performance.now() + CONFIRMATION_LIMIT_MS})
+    const now = performance.now()
+    const answered = going.confirmed && now >= going.doubtfulUntil
+    stopped.push({blocks: !answered, until: now + CONFIRMATION_LIMIT_MS})
   }
 
   /** Stops at once for a reason the gesture does not know. */
@@ -159,7 +169,7 @@ export const useTransmitStore = defineStore('transmit', () => {
     // On a connection that does not work, a message would be kept and go out later
     if (control.dataChannel?.readyState !== 'open' || state === 'disconnected' || state === 'failed') return CANNOT_TRANSMIT
     if (!allowed()) return endMessage(RigTransmitEnd.REFUSED_NOT_ALLOWED)
-    if (stopped.some(({blocksUntil}) => performance.now() < blocksUntil)) return STILL_ENDING
+    if (awaited().some(({blocks}) => blocks)) return STILL_ENDING
     return null
   }
 
@@ -171,7 +181,7 @@ export const useTransmitStore = defineStore('transmit', () => {
       return
     }
     request = null
-    transmission = {activity, askedAt: performance.now(), confirmed: false, doubtful: false, tail: null}
+    transmission = {activity, askedAt: performance.now(), confirmed: false, doubtfulUntil: 0, tail: null}
     if (!send(activity === 'tune' ? RigTransmitAction.TUNE : RigTransmitAction.START)) fail(CANNOT_TRANSMIT)
     else if (activity === 'transmit') microphone.setLive(true)
   }
@@ -289,6 +299,20 @@ export const useTransmitStore = defineStore('transmit', () => {
     if (asked === 'stop' || request?.activity === 'transmit') stopSoon()
   }
 
+  /**
+   * A press that can only stop, for a gesture that must not start anything: stops what is under way, confirmed or not.
+   * Whether there was something to stop.
+   */
+  function stop(): boolean {
+    if (!transmission && !request?.wanted) return false
+    if ((transmission ?? request)?.activity === 'tune') stopNow()
+    else {
+      gesture.ended()
+      stopSoon()
+    }
+    return true
+  }
+
   function cancel() {
     if (gesture.cancel() === 'stop') stopSoon()
   }
@@ -360,7 +384,7 @@ export const useTransmitStore = defineStore('transmit', () => {
       } else if (!transmission.confirmed) {
         transmission.confirmed = true
         // Only one is on the air at a time. An end still expected was skipped, or this is about the older one
-        transmission.doubtful = stopped.length > 0
+        transmission.doubtfulUntil = Math.max(0, ...awaited().map(({until}) => until))
         stopped = []
       }
       return
@@ -368,19 +392,19 @@ export const useTransmitStore = defineStore('transmit', () => {
     const answers = answersRequest(status, before)
     const wasOwn = before.own && before.activity !== 'receive'
     // The ends come in order: the oldest stopped transmission is the first to end
-    const older = wasOwn || answers ? stopped.shift() : undefined
+    const older = wasOwn || answers ? awaited().shift() : undefined
     if (!transmission || !(transmission.confirmed || answers)) return
     // This client did not ask for this end; a tuning, however, ends by itself
     const silent = transmission.activity === 'tune' ? null : ENDED_BY_STATION
     // Maybe the end of an older one: this one may still go on the air, so it is stopped too
-    if (transmission.doubtful || older) stopNow()
+    if (performance.now() < transmission.doubtfulUntil || older) stopNow()
     else over()
     error.value = (status.end === null ? null : endMessage(status.end)) ?? silent
   }
 
   /** A refusal answers the oldest request that was not confirmed. */
   function refused() {
-    const older = stopped.findIndex(({blocksUntil}) => blocksUntil > 0)
+    const older = awaited().findIndex(({blocks}) => blocks)
     if (older < 0) {
       over()
       return
@@ -414,5 +438,5 @@ export const useTransmitStore = defineStore('transmit', () => {
     disconnect()
   })
 
-  return {error, press, release, cancel, stopNow, tune, disconnect, interrupted}
+  return {error, press, release, stop, cancel, stopNow, tune, disconnect, interrupted}
 })

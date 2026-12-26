@@ -74,11 +74,21 @@ test('a dimmed badge can keep its text readable', () => {
 
 test('the filter badge shows its curve and its width', () => {
   const {context, calls} = recordingContext()
-  drawFilterBadge(context, {left: 0, top: 0, width: 110, height: 26}, {text: '2.4k', ratio: 0.5, color: 'blue', fontFamily: 'mono'})
+  drawFilterBadge(context, {left: 0, top: 0, width: 110, height: 26}, {text: '2.4k', ratio: 0.5, dimmed: false, color: 'blue', fontFamily: 'mono'})
+  expect(calls.find((call) => call.name === 'fillText')?.globalAlpha).toBe(1)
   const names = calls.map((call) => call.name)
   expect(names.filter((name) => name === 'stroke')).toHaveLength(2) // the frame and the curve
   expect(names).toContain('fill')
   expect(calls.find((call) => call.name === 'fillText')?.args).toEqual(['2.4k', 71, 13])
+})
+
+test('a dimmed filter badge is lighter, its curve too', () => {
+  const {context, calls} = recordingContext()
+  drawFilterBadge(context, {left: 0, top: 0, width: 110, height: 26}, {text: '2.4k', ratio: 0.5, dimmed: true, color: 'blue', fontFamily: 'mono'})
+  const alphas = (name: string) => calls.filter((call) => call.name === name).map((call) => call.globalAlpha)
+  expect(alphas('stroke')).toEqual([0.6, 0.6])
+  expect(alphas('fill')).toEqual([0.6 * 0.25])
+  expect(alphas('fillText')).toEqual([0.6])
 })
 
 describe('the TX badge', () => {
@@ -106,6 +116,11 @@ describe('the TX badge', () => {
     'after %d s of 180 it says %s', (seconds, text) => {
       expect(transmitBadge(status(), limit, after(seconds)).text).toBe(text)
     })
+
+  test('nothing is counted for another client: this one may not know when it started', () => {
+    expect(transmitBadge(status({own: false}), limit, after(170)).text).toBe('TX')
+    expect(nextBadgeChange(status({own: false}), limit, after(0))).toBeNull()
+  })
 
   test.each([null, {timeLimitSeconds: 0}])('without a time limit (%o) nothing is counted', (capability) => {
     expect(transmitBadge(status(), capability, after(170)).text).toBe('TX')

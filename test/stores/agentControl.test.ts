@@ -474,11 +474,12 @@ describe.each([
     ['increaseFrequency', () => store.increaseFrequency(1000)],
     ['setMode', () => store.setMode(VfoMode.CW)],
     ['selectNextMode', () => store.selectNextMode()],
+    ['setFilterWidth', () => store.setFilterWidth(1800)],
     ['setBand', () => store.setBand(HAM_BANDS[0])],
     ['bandUp', () => store.bandUp()],
     ['bandDown', () => store.bandDown()],
   ])('%s sends nothing and shows nothing, until the reception is back', async (_, command) => {
-    store.vfoState = {frequency: 7_000_000, mode: VfoMode.LSB, filterWidth: null}
+    store.vfoState = {frequency: 7_000_000, mode: VfoMode.LSB, filterWidth: 2400}
     await receive({case: 'transmitStateMessage', value})
     const before = {...store.vfoState}
     command()

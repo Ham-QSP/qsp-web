@@ -19,8 +19,9 @@ import {beforeEach, describe, expect, test, vi} from 'vitest'
 import {nextTick} from 'vue'
 import {flushPromises} from '@vue/test-utils'
 import {VSlider, VSwitch} from 'vuetify/components'
-import {RigFunction, RigLevel, RigVfoMode} from '@ham-qsp/proto-files'
+import {RigFunction, RigLevel, RigTransmitAction, RigTransmitState, RigVfoMode} from '@ham-qsp/proto-files'
 import TransceiverControl from '@/components/TransceiverControl.vue'
+import {useAgentConnectionStore} from '@/stores/AgentConnection'
 import {useAgentControlStore, VfoMode} from '@/stores/agentControl'
 import {useTransmitStore} from '@/stores/transmit'
 import {usePreferencesStore} from '@/stores/preferences'
@@ -28,6 +29,8 @@ import type {TransmitCapabilities, TransmitStatus} from '@/rig/transmitControls'
 import {button, element, mountApp, useTestPinia} from '../support/app'
 import {fakeDataChannel, transceiverBytes} from '../support/agent'
 import {installPath2D, recordingContext} from '../support/canvas'
+import {installFakeMicrophone, installFakeWorker} from '../support/microphone'
+import {FakeSender} from '../support/webrtc'
 
 let store: ReturnType<typeof useAgentControlStore>
 let agent: ReturnType<typeof fakeDataChannel>
@@ -404,15 +407,22 @@ describe('transmitting', () => {
   }
   let transmit: ReturnType<typeof useTransmitStore>
   let asked: string[]
+  /** The transmit store has something to stop. */
+  let underWay: boolean
 
   /** With a transmit store that only notes what the gestures ask. */
   async function setUpTransmitter(capability: TransmitCapabilities = full) {
     const wrapper = await setUp(true, capability)
     transmit = useTransmitStore()
     asked = []
+    underWay = false
     for (const action of ['press', 'release', 'cancel', 'stopNow', 'tune'] as const) {
       vi.spyOn(transmit, action).mockImplementation(() => { asked.push(action) })
     }
+    vi.spyOn(transmit, 'stop').mockImplementation(() => {
+      if (underWay) asked.push('stop')
+      return underWay
+    })
     return wrapper
   }
 
@@ -426,6 +436,13 @@ describe('transmitting', () => {
     const said = message.case === 'transceiver' ? message.value.transceiverMessage : undefined
     return said && said.case !== 'transmitCommandMessage' ? [said] : []
   })
+
+  /** A display of this width, as high as its style says. */
+  function layOut(width: number) {
+    vi.mocked(HTMLCanvasElement.prototype.getBoundingClientRect).mockImplementation(function (this: HTMLCanvasElement) {
+      return {left: 0, top: 0, width, height: parseFloat(this.style.height) || 220} as never
+    })
+  }
 
   /** How the badge with this text is drawn: its last shape before the text. */
   function look(text: string) {
@@ -475,12 +492,35 @@ describe('transmitting', () => {
     }
   })
 
+  test.each([360, 599, 600, 1200])('at %i px the badges do not overlap, the band included, and stay in the display', async (width) => {
+    layOut(width)
+    await setUpTransmitter()
+    const drawn = drawing.calls.slice(drawing.calls.map((call) => call.name).lastIndexOf('clearRect'))
+    // Each badge is a rounded rectangle, but the one of the filter also has a curve
+    const boxes = drawn.filter((call) => call.name === 'roundRect').map(({args}) => {
+      const [left, top, boxWidth, height] = args as number[]
+      return {left, top, right: left + boxWidth, bottom: top + height}
+    })
+    expect(boxes).toHaveLength(12) // mode, band, filter, 4 of the receiver, TX and its 4 settings
+    // The digits are 40 px high in these tests
+    const digits = place('7.100.000')
+    boxes.push({left: digits.x, top: digits.y, right: digits.x + 1, bottom: digits.y + 40})
+    for (const box of boxes) {
+      expect(box.left).toBeGreaterThanOrEqual(0)
+      expect(box.top).toBeGreaterThanOrEqual(0)
+      expect(box.right).toBeLessThanOrEqual(width)
+      expect(box.bottom).toBeLessThanOrEqual(canvas.height)
+    }
+    boxes.forEach((a, index) => boxes.slice(index + 1).forEach((b) => {
+      const apart = a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top
+      expect(apart, `${JSON.stringify(a)} and ${JSON.stringify(b)}`).toBe(true)
+    }))
+  })
+
   test('the drawing follows the height of the display, even when the browser does not tell the change', async () => {
     // Up and down again within a frame, a ResizeObserver sees nothing
     vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
-    vi.mocked(HTMLCanvasElement.prototype.getBoundingClientRect).mockImplementation(() => (
-      {left: 0, top: 0, width: 360, height: parseFloat(canvas?.style.height) || 220} as never
-    ))
+    layOut(360)
     await setUpTransmitter({...full, allowed: false})
     for (const own of [{activity: 'transmit', since: 0}, {}] as const) {
       const before = canvas.height
@@ -628,6 +668,69 @@ describe('transmitting', () => {
     expect(asked).toEqual(['press', 'release'])
   })
 
+  describe.each([
+    ['another finger on the page', {pointerType: 'touch', pointerId: 2, isPrimary: false}],
+    ['Ctrl held', {ctrlKey: true}],
+  ])('a press on TX with %s', (_, init) => {
+    test('stops what is under way, and the rest of the gesture does nothing', async () => {
+      await setUpTransmitter()
+      underWay = true
+      fire('pointerdown', on('TX'), init)
+      underWay = false
+      fire('pointermove', on('LSB'), init)
+      fire('pointerup', on('LSB'), init)
+      fire('click', on('LSB'))
+      await flushPromises()
+      expect(asked).toEqual(['stop'])
+      expect(menu()).toBeNull()
+    })
+
+    test('starts nothing at rest', async () => {
+      await setUpTransmitter()
+      fire('pointerdown', on('TX'), init)
+      fire('pointerup', on('TX'), init)
+      expect(asked).toEqual([])
+    })
+
+    // With the real transmit store
+    test.each([true, false])('stops a latched transmission (confirmed: %s), and does not start another', async (confirmed) => {
+      await setUp(true, full)
+      vi.useFakeTimers({toFake: ['setTimeout', 'clearTimeout', 'performance', 'Date']})
+      installFakeMicrophone()
+      installFakeWorker()
+      useAgentConnectionStore().audioSender = new FakeSender() as never
+      await usePreferencesStore().refreshDevices()
+      const orders = () => agent.sent().flatMap(({message}) => {
+        const said = message.case === 'transceiver' ? message.value.transceiverMessage : undefined
+        return said?.case === 'transmitCommandMessage' ? [said.value.action] : []
+      })
+      const press = async (with_: PointerEventInit) => {
+        fire('pointerdown', on('TX'), with_)
+        await vi.advanceTimersByTimeAsync(0)
+        fire('pointerup', on('TX'), with_)
+        fire('click', on('TX'))
+        await vi.advanceTimersByTimeAsync(1000)
+      }
+      await press(init)
+      expect(orders()).toEqual([])
+      await press({})
+      expect(orders()).toEqual([RigTransmitAction.START])
+      if (confirmed) await store.messageReceived(transceiverBytes({case: 'transmitStateMessage', value: {state: RigTransmitState.TRANSMIT, own: true}}))
+      await press(init)
+      expect(orders()).toEqual([RigTransmitAction.START, RigTransmitAction.STOP])
+    })
+  })
+
+  test('a press of the pointer that holds TX already interrupts: its release was lost', async () => {
+    await setUpTransmitter()
+    fire('pointerdown', on('TX'))
+    fire('pointerdown', on('TX'))
+    fire('pointerup', on('TX'))
+    expect(asked).toEqual(['press', 'cancel'])
+    fire('pointerdown', on('TX'))
+    expect(asked).toEqual(['press', 'cancel', 'press'])
+  })
+
   test('a long press on TX opens no context menu', async () => {
     await setUpTransmitter()
     expect(fire('pointerdown', on('TX'), {pointerType: 'touch'}).defaultPrevented).toBe(true)
@@ -667,12 +770,16 @@ describe('transmitting', () => {
   })
 
   describe('while somebody is on the air', () => {
-    test('the frequency, the mode and the band are dimmed and do nothing', async () => {
+    test('the frequency, the mode, the band and the filter are dimmed and do nothing', async () => {
       await setUpTransmitter()
-      expect(['7.100.000', 'LSB', '40m'].map((text) => look(text).alpha)).toEqual([1, 1, 1])
+      const parts = ['7.100.000', 'LSB', '40m', '2.4 kHz']
+      expect(parts.map((text) => look(text).alpha)).toEqual([1, 1, 1, 1])
       await onTheAir(false)
-      expect(['7.100.000', 'LSB', '40m'].map((text) => look(text).alpha)).toEqual([0.6, 0.6, 0.6])
-      for (const text of ['LSB', '40m']) {
+      expect(parts.map((text) => look(text).alpha)).toEqual([0.6, 0.6, 0.6, 0.6])
+      for (const text of ['LSB', '40m', '2.4 kHz']) {
+        fire('pointermove', on(text))
+        await nextTick()
+        expect(canvas.style.cursor).toBe('not-allowed')
         tap(text)
         await flushPromises()
         expect(menu()).toBeNull()
@@ -707,7 +814,7 @@ describe('transmitting', () => {
       expect(commands()).toHaveLength(before)
     })
 
-    test.each(['LSB', '40m'])('the menu of %s closes', async (text) => {
+    test.each(['LSB', '40m', '2.4 kHz'])('the menu of %s closes', async (text) => {
       await setUpTransmitter()
       await pickMenu(text)
       expect(menu()).not.toBeNull()

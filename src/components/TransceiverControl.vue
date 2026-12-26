@@ -408,6 +408,7 @@ function drawFilter(context: CanvasRenderingContext2D, layout: Rect) {
   drawFilterBadge(context, layout, {
     text: filterText.value,
     ratio: filterShapeRatio(filterWidth.value, widths.value),
+    dimmed: onTheAir.value,
     color: props.highlightColor,
     fontFamily: displayFont,
   })
@@ -457,8 +458,11 @@ const sliderSpeed = computed(() => {
 })
 
 function onPointerDown(event: PointerEvent) {
-  // Another finger while TX is held
-  if (transmitPointer !== null) return
+  if (transmitPointer !== null) {
+    // The pointer that holds TX is pressed again: its release was lost. Another one is a second finger, ignored
+    if (event.pointerId === transmitPointer) interruptTransmit()
+    return
+  }
   pressedTransmit = false
   const part = partAt(event)
   if (part === 'tx') {
@@ -537,8 +541,14 @@ let pressedTransmit = false
 
 /** The press goes to the transmit store, which knows whether this client may transmit. */
 function pressTransmit(event: PointerEvent) {
-  // Neither a second finger nor another button; with Ctrl, a click is a right click on a Mac
-  if (!event.isPrimary || event.button !== 0 || event.ctrlKey || drag !== null) return
+  if (event.button !== 0) return
+  // A second finger, or a click with Ctrl (a right click on a Mac), never starts, but must be able to stop
+  if (!event.isPrimary || event.ctrlKey || drag !== null) {
+    if (!transmitStore.stop()) return
+    event.preventDefault()
+    pressedTransmit = true
+    return
+  }
   event.preventDefault()
   // The release then comes here wherever the pointer is
   canvas.value!.setPointerCapture(event.pointerId)
@@ -652,7 +662,7 @@ function onClick(event: MouseEvent) {
     return
   }
   longPress.tapped(null)
-  if (part === 'filter' || ((part === 'mode' || part === 'band') && !onTheAir.value)) openBadgeMenu(part)
+  if ((part === 'mode' || part === 'filter' || part === 'band') && !onTheAir.value) openBadgeMenu(part)
 }
 
 function toggleReceiverControl(control: ReceiverControl) {
@@ -777,11 +787,11 @@ function selectFilterWidth(width: number) {
   openMenu.value = null
 }
 
-// Somebody goes on the air: the frequency, the mode and the band can no longer change
+// Somebody goes on the air: the frequency, the mode, the filter and the band can no longer change
 watch(onTheAir, (air) => {
   if (!air) return
   endDrag()
-  if (openMenu.value === 'mode' || openMenu.value === 'band') openMenu.value = null
+  if (openMenu.value === 'mode' || openMenu.value === 'filter' || openMenu.value === 'band') openMenu.value = null
 })
 
 /** The cursor of the canvas: a drag on the frequency, a click on a badge. */
@@ -790,11 +800,11 @@ const cursor = computed(() => {
   if (slider.value?.axis === 'horizontal') return 'ew-resize'
   if (slider.value !== null) return 'move'
   const part = hovered.value
-  if (part === 'frequency' || part === 'mode' || part === 'band') {
+  if (part === 'frequency' || part === 'mode' || part === 'filter' || part === 'band') {
     if (onTheAir.value) return 'not-allowed'
     return part === 'frequency' ? 'move' : 'pointer'
   }
-  if (part === 'filter' || isControl(part) || (part === 'tx' && canTransmit.value)) return 'pointer'
+  if (isControl(part) || (part === 'tx' && canTransmit.value)) return 'pointer'
   return 'default'
 })
 
