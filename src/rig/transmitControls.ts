@@ -41,6 +41,16 @@ export interface TransmitStatus {
   since: number | null
 }
 
+/** The values of the transmit settings, as the agent told them or as they were just set. */
+export interface TransmitSettings {
+  levels: Partial<Record<TransmitLevel, number>>
+  functions: Partial<Record<TransmitFunction, boolean>>
+}
+
+export function noTransmitSettings(): TransmitSettings {
+  return {levels: {}, functions: {}}
+}
+
 /** What the agent offers to this client for transmitting. */
 export interface TransmitCapabilities {
   /** This client has the right to transmit and to change the settings. */
@@ -65,6 +75,11 @@ export function availableTransmitControls(capabilities: TransmitCapabilities | n
   if (capabilities.levels.cmp?.settable || capabilities.functions.cmp?.settable) controls.push('cmp')
   if (capabilities.functions.tun?.settable || capabilities.tune) controls.push('tun')
   return controls
+}
+
+/** A refusal goes to the client that asked only, and changes nothing on the air. */
+export function isRefusal(end: TransmitEnd): boolean {
+  return end >= RigTransmitEnd.REFUSED_NOT_ALLOWED && end <= RigTransmitEnd.REFUSED_RIG_OFF
 }
 
 const endMessages: Partial<Record<RigTransmitEnd, string>> = {

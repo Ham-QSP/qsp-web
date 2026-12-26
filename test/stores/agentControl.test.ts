@@ -387,3 +387,79 @@ describe('the transmit capabilities', () => {
     expect(store.receiverState.levels).toEqual({})
   })
 })
+
+describe('a refused transmit request', () => {
+  const state = (value: object) => receive({case: 'transmitStateMessage', value})
+  const refusal = RigTransmitEnd.REFUSED_BUSY
+
+  test.each([
+    ['during the transmission of another client', RigTransmitState.TRANSMIT, false],
+    ['during the transmission of this client', RigTransmitState.TRANSMIT, true],
+    ['during a tuning', RigTransmitState.TUNE, false],
+    ['at receive', RigTransmitState.RECEIVE, false],
+  ] as const)('%s only records its cause', async (_, protoState, own) => {
+    await state({state: protoState, own})
+    const before = {...store.transmitStatus}
+    await state({state: RigTransmitState.RECEIVE, own: false, end: refusal})
+    expect(store.transmitStatus).toEqual({...before, end: refusal})
+  })
+
+  test('a refusal with an unspecified or unknown state records its cause too', async () => {
+    await state({state: RigTransmitState.TRANSMIT, own: false})
+    await state({state: RigTransmitState.UNSPECIFIED, end: RigTransmitEnd.REFUSED_NOT_ALLOWED})
+    expect(store.transmitStatus).toMatchObject({activity: 'transmit', own: false, end: RigTransmitEnd.REFUSED_NOT_ALLOWED})
+    await state({state: 99, end: RigTransmitEnd.REFUSED_RIG_OFF})
+    expect(store.transmitStatus).toMatchObject({activity: 'transmit', end: RigTransmitEnd.REFUSED_RIG_OFF})
+  })
+
+  test('an unknown state without a refusal stays ignored', async () => {
+    await state({state: 99, end: RigTransmitEnd.TIME_LIMIT})
+    expect(store.transmitStatus).toEqual({activity: 'receive', own: false, end: null, since: null})
+  })
+
+  test('two identical refusals are two new objects, so a watcher sees both', async () => {
+    await state({state: RigTransmitState.RECEIVE, end: refusal})
+    const first = store.transmitStatus
+    await state({state: RigTransmitState.RECEIVE, end: refusal})
+    expect(store.transmitStatus).toEqual(first)
+    expect(store.transmitStatus).not.toBe(first)
+  })
+})
+
+describe('the transmit settings', () => {
+  test('they start empty', () => {
+    expect(store.transmitSettings).toEqual({levels: {}, functions: {}})
+  })
+
+  test('the values the agent reports are kept, and stay out of the receiver state', async () => {
+    await receive({case: 'levelMessage', value: {level: RigLevel.RF_POWER, value: 0.5}})
+    await receive({case: 'levelMessage', value: {level: RigLevel.COMPRESSOR, value: 0.25}})
+    await receive({case: 'functionMessage', value: {function: RigFunction.COMPRESSOR, enabled: true}})
+    await receive({case: 'functionMessage', value: {function: RigFunction.TUNER, enabled: false}})
+    expect(store.transmitSettings).toEqual({levels: {pwr: 0.5, cmp: 0.25}, functions: {cmp: true, tun: false}})
+    expect(store.receiverState).toEqual({levels: {}, functions: {}})
+  })
+
+  test('a local change is shown at once', () => {
+    store.setTransmitLevel('pwr', 0.7)
+    store.setTransmitFunction('tun', true)
+    expect(store.transmitSettings).toEqual({levels: {pwr: 0.7}, functions: {tun: true}})
+  })
+
+  test('nothing is kept when nothing could be sent', () => {
+    store.unregisterDataChannel()
+    store.setTransmitLevel('pwr', 0.7)
+    store.setTransmitFunction('tun', true)
+    expect(store.transmitSettings).toEqual({levels: {}, functions: {}})
+  })
+
+  test('the disconnection and a new connection reset them', async () => {
+    await receive({case: 'levelMessage', value: {level: RigLevel.RF_POWER, value: 0.5}})
+    store.unregisterDataChannel()
+    expect(store.transmitSettings).toEqual({levels: {}, functions: {}})
+    store.registerDataChannel(fakeDataChannel().channel)
+    await receive({case: 'functionMessage', value: {function: RigFunction.TUNER, enabled: true}})
+    store.registerDataChannel(fakeDataChannel().channel)
+    expect(store.transmitSettings).toEqual({levels: {}, functions: {}})
+  })
+})

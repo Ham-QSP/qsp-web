@@ -48,7 +48,10 @@ import {
   type ReceiverState,
 } from "@/rig/receiverControls";
 import {
+  isRefusal,
+  noTransmitSettings,
   receiving,
+  type TransmitSettings,
   type TransmitCapabilities,
   type TransmitFunction,
   type TransmitLevel,
@@ -59,6 +62,8 @@ import {
   functionOfTransmitControl,
   levelOfTransmitControl,
   mapTransmitCapabilities,
+  transmitControlOfFunction,
+  transmitControlOfLevel,
 } from "@/rig/transmitProto";
 import {
   functionOfReceiverFunction,
@@ -277,6 +282,8 @@ export const useAgentControlStore = defineStore('agentControl', {
     return {
       /** Whether the rig is on the air, as the agent says it: never from what this client asked. */
       transmitStatus: ref<TransmitStatus>(receiving()),
+      /** The transmit levels and functions, as the agent told them or as they were just set. */
+      transmitSettings: ref<TransmitSettings>(noTransmitSettings()),
       /** What the agent says of its subsystems, kept after the disconnection for its cause. */
       subsystems: ref<AgentSubsystems>(noSubsystems()),
       dataChannel: dataChannel,
@@ -296,6 +303,7 @@ export const useAgentControlStore = defineStore('agentControl', {
       this.receiverState = emptyReceiverState();
       this.subsystems = noSubsystems();
       this.transmitStatus = receiving();
+      this.transmitSettings = noTransmitSettings();
 
       const helloMessage = create(AgentControlMessageSchema, {
         message: {
@@ -320,6 +328,7 @@ export const useAgentControlStore = defineStore('agentControl', {
       this.transceiverCapabilities = null;
       this.receiverState = emptyReceiverState();
       this.transmitStatus = receiving();
+      this.transmitSettings = noTransmitSettings();
     },
     async messageReceived(message: string | Blob | ArrayBuffer | Uint8Array) {
       if (typeof message === "string") {
@@ -360,10 +369,14 @@ export const useAgentControlStore = defineStore('agentControl', {
         else if (transceiverMessage.case === "levelMessage") {
           const control = receiverControlOfLevel(transceiverMessage.value.level);
           if (control) this.receiverState.levels[control] = transceiverMessage.value.value;
+          const transmitControl = transmitControlOfLevel(transceiverMessage.value.level);
+          if (transmitControl) this.transmitSettings.levels[transmitControl] = transceiverMessage.value.value;
         }
         else if (transceiverMessage.case === "functionMessage") {
           const control = receiverFunctionOfFunction(transceiverMessage.value.function);
           if (control) this.receiverState.functions[control] = transceiverMessage.value.enabled;
+          const transmitControl = transmitControlOfFunction(transceiverMessage.value.function);
+          if (transmitControl) this.transmitSettings.functions[transmitControl] = transceiverMessage.value.enabled;
         }
         else if (transceiverMessage.case === "filterMessage") {
           this.vfoState.filterWidth = transceiverMessage.value.widthHz;
@@ -382,6 +395,12 @@ export const useAgentControlStore = defineStore('agentControl', {
       );
     },
     applyTransmitState(message: RigTransmitStateMessage) {
+      // A refusal goes to the client that asked only: the rig is on the air as before.
+      if (isRefusal(message.end)) {
+        this.transmitStatus = {...this.transmitStatus, end: message.end};
+        return;
+      }
+
       const activity = activityOfState(message.state);
       if (activity === undefined) {
         console.warn("Unsupported transmit state received:", message.state);
@@ -432,6 +451,7 @@ export const useAgentControlStore = defineStore('agentControl', {
       });
 
       this.dataChannel.send(toBinary(AgentControlMessageSchema, levelMessage));
+      this.transmitSettings.levels[control] = value;
     },
     setTransmitFunction(control: TransmitFunction, enabled: boolean) {
       if (!isDataChannelReady(this.dataChannel, "set transmit function")) {
@@ -453,6 +473,7 @@ export const useAgentControlStore = defineStore('agentControl', {
       });
 
       this.dataChannel.send(toBinary(AgentControlMessageSchema, functionMessage));
+      this.transmitSettings.functions[control] = enabled;
     },
     setFrequency(frequency: number) {
       if (!isDataChannelReady(this.dataChannel, "set frequency")) {

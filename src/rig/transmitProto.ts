@@ -42,6 +42,14 @@ const activityByState: Partial<Record<RigTransmitState, TransmitStatus['activity
   [RigTransmitState.TUNE]: 'tune',
 }
 
+export function transmitControlOfLevel(level: RigLevel): TransmitLevel | undefined {
+  return controlByLevel[level]
+}
+
+export function transmitControlOfFunction(rigFunction: RigFunction): TransmitFunction | undefined {
+  return controlByFunction[rigFunction]
+}
+
 export function levelOfTransmitControl(control: TransmitLevel): RigLevel {
   return levelByControl[control]
 }

@@ -41,7 +41,6 @@ const usersStore = useUsersStore()
 const station = inject(stationKey, ref(null))
 const canManage = computed(() => canManageStation(station.value))
 
-
 const grants = ref<StationGrant[]>([])
 const loading = ref(false)
 const saving = ref(false)
