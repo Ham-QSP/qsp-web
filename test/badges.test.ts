@@ -108,6 +108,12 @@ describe('the TX badge', () => {
     expect(transmitBadge(status({own: false}), limit, SINCE)).toEqual({text: 'TX', filled: true, dimmed: true})
   })
 
+  test('while its state is unknown it is dimmed, and nothing is counted', () => {
+    expect(transmitBadge(status(), limit, after(170), true)).toEqual({text: 'TX', filled: true, dimmed: true})
+    expect(transmitBadge(status({activity: 'tune'}), limit, after(1), true)).toEqual({text: 'TUNE', filled: true, dimmed: true})
+    expect(nextBadgeChange(status(), limit, after(170), true)).toBeNull()
+  })
+
   test('a tuning is told by its text, without a countdown', () => {
     expect(transmitBadge(status({activity: 'tune'}), limit, after(170))).toEqual({text: 'TUNE', filled: true, dimmed: false})
   })

@@ -506,6 +506,48 @@ describe('what the agent says', () => {
     expect(orders()).toEqual([START, STOP, START])
   })
 
+  describe('a time limit that crosses the stop, after a new press', () => {
+    async function crossed() {
+      await latched()
+      store.stopNow()
+      await latchedAgainUnconfirmed()
+      await says({state: RECEIVE, end: RigTransmitEnd.TIME_LIMIT})
+    }
+
+    async function latchedAgainUnconfirmed() {
+      await hold()
+      store.release()
+    }
+
+    test('is the end of the previous transmission: the new one goes on', async () => {
+      await crossed()
+      expect(orders()).toEqual([START, STOP, START])
+      expect(store.error).toBeNull()
+      await onTheAir()
+      expect(keptAlive()).toBe(true)
+      expect(live()).toBe(true)
+      // Its own end is not taken for an older one
+      await says({state: RECEIVE, end: RigTransmitEnd.TIME_LIMIT})
+      expect(orders()).toEqual([START, STOP, START])
+      expectAtRest()
+    })
+
+    test('a new one never confirmed is still stopped after 3 s', async () => {
+      await crossed()
+      await wait(CONFIRMATION_LIMIT_MS)
+      keptAlive()
+      expect(orders()).toEqual([START, STOP, START, STOP])
+      expectAtRest()
+    })
+
+    test('a new one refused is still dropped', async () => {
+      await crossed()
+      await says({state: RECEIVE, end: RigTransmitEnd.REFUSED_BUSY})
+      expect(store.error).toBe('The radio is busy')
+      expectAtRest()
+    })
+  })
+
   test('a transmission nobody holds any more is stopped', async () => {
     await onTheAir()
     expect(sent()).toEqual([STOP])
@@ -1092,5 +1134,102 @@ describe('without what it takes', () => {
     await hold()
     expect(sent()).toEqual([START, STOP])
     expectAtRest()
+  })
+
+  describe('back after an interruption, before the agent said what it did', () => {
+    const connection = (connectionState: string) => {
+      useAgentConnectionStore().peerConnection = {connectionState} as never
+    }
+
+    /** On the air, then out of reach for a moment: the display still says that this client transmits. */
+    async function interruptedOnTheAir() {
+      await latched()
+      connection('disconnected')
+      store.interrupted()
+      connection('connected')
+      expect(orders()).toEqual([START, STOP])
+      expect(store.stateUnknown).toBe(true)
+    }
+
+    async function shortPress() {
+      await hold()
+      store.release()
+      await wait(1000)
+    }
+
+    test('a press only stops, however many times', async () => {
+      await interruptedOnTheAir()
+      await shortPress()
+      await shortPress()
+      expect(orders()).toEqual([START, STOP, STOP, STOP])
+      expectAtRest()
+    })
+
+    test('a press only stops too when the interruption came right after the stop', async () => {
+      await latched()
+      store.stopNow()
+      store.interrupted()
+      await shortPress()
+      expect(orders()).toEqual([START, STOP, STOP])
+      expectAtRest()
+    })
+
+    test('once the agent has told the end, a press transmits', async () => {
+      await interruptedOnTheAir()
+      await says({state: RECEIVE, end: RigTransmitEnd.RELEASED})
+      expect(store.stateUnknown).toBe(false)
+      await shortPress()
+      expect(orders()).toEqual([START, STOP, START])
+    })
+
+    test('still out of reach, a press sends nothing and says why', async () => {
+      await interruptedOnTheAir()
+      connection('disconnected')
+      await shortPress()
+      expect(orders()).toEqual([START, STOP])
+      expect(store.error).toBe('The transmission could not start.')
+    })
+
+    test('a new connection knows its state', async () => {
+      await interruptedOnTheAir()
+      agent = fakeDataChannel()
+      control.registerDataChannel(agent.channel)
+      expect(store.stateUnknown).toBe(false)
+    })
+
+    test('an interruption at receive leaves nothing unknown', async () => {
+      store.interrupted()
+      await says({state: TRANSMIT, own: false})
+      store.interrupted()
+      expect(store.stateUnknown).toBe(false)
+    })
+  })
+})
+
+describe('without a user any more', () => {
+  test('the transmission stops and the microphone closes, on a connection that stays', async () => {
+    await latched()
+    store.silence()
+    expect(orders()).toEqual([START, STOP])
+    expect(browser.tracks[0].readyState).toBe('ended')
+    expectAtRest()
+  })
+
+  test('what waits for the microphone is given up', async () => {
+    const request = browser.hold()
+    await hold()
+    store.silence()
+    request.grant()
+    await wait(1000)
+    expect(sent()).toEqual([])
+    expect(browser.tracks.every((track) => track.readyState === 'ended')).toBe(true)
+  })
+
+  test('the answers still to come are not forgotten', async () => {
+    await hold()
+    store.silence()
+    await hold()
+    expect(orders()).toEqual([START, STOP])
+    expect(store.error).toMatch(/still ending/)
   })
 })

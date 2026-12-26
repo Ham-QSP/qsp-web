@@ -114,6 +114,8 @@ export interface DisplayLayout {
   receiverNodes: Node[]
   /** The TX badge; null when it is not shown. */
   transmitNode: Node | null
+  /** How far around the TX badge a press counts: on a phone, the gaps up to its neighbours. */
+  transmitReach: number
   /** The badges of the transmit settings, in the order of the badges. */
   transmitNodes: Node[]
   /** The margin and the padding of the root, under the content. */
@@ -228,6 +230,7 @@ function buildDisplayLayout(
 
   return {
     config, rootNode, frequencyNode, modeNode, filterNode, receiverNodes, transmitNode, transmitNodes,
+    transmitReach: 0,
     inset: parameter.rootMargin + parameter.rootPadding,
   }
 }
@@ -325,6 +328,7 @@ function buildCompactLayout(
 
   return {
     config, rootNode, frequencyNode, modeNode, filterNode, transmitNode,
+    transmitReach: parameter.badgeGap,
     receiverNodes: childrenOf(receiverGroupNode),
     transmitNodes: transmitGroupNode === null ? [] : childrenOf(transmitGroupNode),
     inset: parameter.rootMargin + parameter.rootPadding,

@@ -23,7 +23,7 @@ import {useTransmitStore} from '@/stores/transmit'
 import tokens from '@ham-qsp/qsp-style/tokens.json'
 import {loadYoga, type Yoga} from 'yoga-layout/load'
 import {freeLayout, layoutDisplay} from '@/rig/displayLayout'
-import {absoluteRect, hitTest, type HitBox, type Rect} from '@/rig/displayHitTest'
+import {absoluteRect, hitTest, type HitBox, type Rect, widened} from '@/rig/displayHitTest'
 import {
   barReach,
   type BarReach,
@@ -172,12 +172,27 @@ let badgeTimer: ReturnType<typeof setTimeout> | undefined
 function refreshTransmitBadge() {
   clearTimeout(badgeTimer)
   now.value = Date.now()
-  const change = nextBadgeChange(transmitStatus.value, transmitCapabilities.value, now.value)
+  const change = nextBadgeChange(transmitStatus.value, transmitCapabilities.value, now.value, transmitStore.stateUnknown)
   if (change !== null) badgeTimer = setTimeout(refreshTransmitBadge, change)
 }
-watch([transmitStatus, transmitCapabilities], refreshTransmitBadge, {immediate: true})
+watch([transmitStatus, transmitCapabilities, () => transmitStore.stateUnknown], refreshTransmitBadge, {immediate: true})
 /** From the state of the agent only, never from the gesture: the badge says what the rig does. */
-const shownTransmitBadge = computed(() => transmitBadge(transmitStatus.value, transmitCapabilities.value, now.value))
+const shownTransmitBadge = computed(
+  () => transmitBadge(transmitStatus.value, transmitCapabilities.value, now.value, transmitStore.stateUnknown))
+
+/** The same for a screen reader, which sees nothing of the canvas; null when the rig cannot transmit. */
+const spokenState = computed(() => {
+  if (transmitCapabilities.value === null) return null
+  const {activity, own} = transmitStatus.value
+  if (activity === 'receive') return 'Receiving'
+  if (!own) return 'Somebody else is on the air'
+  return activity === 'tune' ? 'Tuning' : 'On the air'
+})
+/** Only the changes are said, not the state found at the start. */
+const announcement = ref('')
+watch(spokenState, (state, before) => {
+  announcement.value = state === null || before === null ? '' : state
+})
 
 const displayFont = tokens.font.mono
 /** The badge of the band, under the digits of the frequency. */
@@ -302,7 +317,7 @@ function drawDisplay() {
           color: props.alertColor, activeTextColor: props.backgroundColor, dimmedTextColor: props.primaryTextColor,
           fontFamily: displayFont,
         })
-        hitBoxes.push({id: 'tx', ...rect})
+        hitBoxes.push({id: 'tx', ...widened(rect, displayLayout.transmitReach)})
         contentBottom = Math.max(contentBottom, rect.top + rect.height)
       }
       const capabilities = transmitCapabilities.value
@@ -857,6 +872,13 @@ watch([shownTransmitBadge, showTransmit, transmitControls, shownTransmitSettings
     @click="onClick"
     @contextmenu.prevent
   />
+  <div
+    v-if="transmitCapabilities !== null"
+    class="d-sr-only"
+    role="status"
+  >
+    {{ announcement }}
+  </div>
   <FrequencySlider
     v-if="slider"
     v-bind="slider"

@@ -55,6 +55,11 @@ export function absoluteRect(node: LayoutNode): Rect {
   return {left: absoluteLeft, top: absoluteTop, width, height}
 }
 
+/** The rectangle with [margin] more on each side. */
+export function widened({left, top, width, height}: Rect, margin: number): Rect {
+  return {left: left - margin, top: top - margin, width: width + margin * 2, height: height + margin * 2}
+}
+
 /** The part under a point, or null. The last of the list wins, as it is drawn over the others. */
 export function hitTest<Id extends string>(boxes: readonly HitBox<Id>[], x: number, y: number): Id | null {
   for (let index = boxes.length - 1; index >= 0; index--) {

@@ -547,6 +547,85 @@ describe('transmitting', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
+  test('after an interruption, the badge is dimmed without a countdown until the agent speaks', async () => {
+    await setUpTransmitter()
+    await air({activity: 'transmit', own: true, since: Date.now() - 170_000})
+    expect(texts()).toContain('TX 10')
+    transmit.interrupted()
+    await nextTick()
+    expect(look('TX')).toEqual({filled: true, color: RED, alpha: 0.6})
+    await onTheAir()
+    expect(look('TX')).toEqual({filled: true, color: RED, alpha: 1})
+  })
+
+  describe('for a screen reader', () => {
+    const live = () => document.body.querySelector('[role="status"].d-sr-only')
+    const said = () => live()?.textContent?.trim()
+
+    test.each([true, false])('the state is told when it changes, not at the first display (allowed: %s)', async (allowed) => {
+      await setUpTransmitter({...full, allowed})
+      expect(said()).toBe('')
+      await onTheAir()
+      expect(said()).toBe('On the air')
+      await air({activity: 'tune', own: true})
+      expect(said()).toBe('Tuning')
+      await onTheAir(false)
+      expect(said()).toBe('Somebody else is on the air')
+      await air({activity: 'tune', own: false})
+      expect(said()).toBe('Somebody else is on the air')
+      await air({})
+      expect(said()).toBe('Receiving')
+    })
+
+    test('the first state of another transceiver is not told', async () => {
+      await setUpTransmitter()
+      await onTheAir()
+      const capabilities = store.transceiverCapabilities
+      store.transceiverCapabilities = null
+      await air({})
+      store.transceiverCapabilities = capabilities
+      await nextTick()
+      expect(said()).toBe('')
+    })
+
+    test('there is nothing for a transceiver that cannot transmit', async () => {
+      await setUp()
+      await onTheAir(false)
+      expect(live()).toBeNull()
+    })
+  })
+
+  describe('the reach of TX', () => {
+    const presses = ([x, y]: [number, number]) => {
+      const {x: left, y: top} = on('TX')
+      asked = []
+      fire('pointerdown', {x: left + x, y: top + y})
+      fire('pointerup', {x: left + x, y: top + y})
+      return asked.length > 0
+    }
+
+    // TX is 72 by 26 px, its neighbours 8 px away
+    test('on a phone it takes the gaps around it, and no more', async () => {
+      layOut(360)
+      await setUpTransmitter()
+      expect(([[0, -20], [0, 20], [-43, 0], [43, 0]] as [number, number][]).map(presses)).toEqual([true, true, true, true])
+      expect(([[0, -22], [0, 22], [-45, 0], [45, 0]] as [number, number][]).map(presses)).toEqual([false, false, false, false])
+      const drawn = drawing.calls.filter((call) => call.name === 'roundRect').map(({args}) => args.slice(2, 4))
+      expect(drawn).toContainEqual([72, 26])
+      // The neighbours keep their own
+      fire('pointermove', on('PWR'))
+      tap('NR')
+      expect(asked).toEqual([])
+      expect(commands()).toHaveLength(1)
+    })
+
+    test('on a wide display it is the badge', async () => {
+      await setUpTransmitter()
+      expect(presses([0, 0])).toBe(true)
+      expect(presses([0, -15])).toBe(false)
+    })
+  })
+
   test('the release counts wherever the pointer is, and does nothing else', async () => {
     await setUpTransmitter()
     const capture = vi.spyOn(canvas, 'setPointerCapture')

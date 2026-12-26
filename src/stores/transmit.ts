@@ -101,6 +101,11 @@ export const useTransmitStore = defineStore('transmit', () => {
    * dropped is then stopped too: one STOP too many is harmless, a missing one is not.
    */
   let unsure = false
+  /**
+   * After an interruption of the connection, the last state the agent told may be over: true until it speaks again. A
+   * press on a badge that still shows this client on the air is then meant to stop it, never to start.
+   */
+  const stateUnknown = ref(false)
   /** The chosen microphone that the last press could not look for: the next one says so. */
   let notFound: string | null = null
 
@@ -234,6 +239,10 @@ export const useTransmitStore = defineStore('transmit', () => {
     }
     // Only to start: a press always stops what is on the air
     if (!transmission && !allowed()) return
+    if (stateUnknown.value && !transmission && !request && obstacle() === null) {
+      send(RigTransmitAction.STOP)
+      return
+    }
     if (gesture.press(performance.now()) === 'stop') {
       stopSoon()
       return
@@ -382,8 +391,20 @@ export const useTransmitStore = defineStore('transmit', () => {
     closeDevices()
   }
 
+  /**
+   * Nobody is signed in any more: stops the transmission and closes the microphone. The connection stays, so the
+   * answers of the agent that are still to come are not forgotten.
+   */
+  function silence() {
+    stopNow()
+    microphone.close()
+  }
+
   /** The agent is out of reach, maybe for a moment only: it has cut the transmission, or is about to. */
   function interrupted() {
+    const {activity, own} = control.transmitStatus
+    // Also when it was stopped just before: the agent may not have told its end
+    if (transmission || (own && activity !== 'receive')) stateUnknown.value = true
     if (transmission) fail(CONNECTION_LOST)
     else if (request) fail(INTERRUPTED)
   }
@@ -395,6 +416,7 @@ export const useTransmitStore = defineStore('transmit', () => {
   }
 
   function agentSaid(status: TransmitStatus, before: TransmitStatus) {
+    stateUnknown.value = false
     const ownOnAir = status.own && status.activity !== 'receive'
     // Sent to the client that asked only, so always about a request of this one
     if (status.end !== null && isRefusal(status.end)) {
@@ -427,6 +449,9 @@ export const useTransmitStore = defineStore('transmit', () => {
     // The ends come in order: the oldest stopped transmission is the first to end
     const older = wasOwn || answers ? awaited().shift() : undefined
     if (!transmission || !(transmission.confirmed || answers)) return
+    // The agent cut the older one, confirmed, while its stop was on the way: the new one is still to be answered, and
+    // is stopped after the limit if it never is
+    if (wasOwn && older && !older.blocks && !transmission.confirmed) return
     // This client did not ask for this end; a tuning, however, ends by itself
     const silent = transmission.activity === 'tune' ? null : ENDED_BY_STATION
     // Maybe the end of an older one: this one may still go on the air, so it is stopped too
@@ -462,6 +487,7 @@ export const useTransmitStore = defineStore('transmit', () => {
   watch(() => control.dataChannel, () => {
     forget()
     closeDevices()
+    stateUnknown.value = false
   }, {flush: 'sync'})
   watch(() => preferences.micGainDb, (db) => microphone.setGain(db), {flush: 'sync'})
 
@@ -471,5 +497,5 @@ export const useTransmitStore = defineStore('transmit', () => {
     disconnect()
   })
 
-  return {error, press, release, stop, cancel, stopNow, tune, disconnect, interrupted}
+  return {error, stateUnknown, press, release, stop, cancel, stopNow, tune, silence, disconnect, interrupted}
 })

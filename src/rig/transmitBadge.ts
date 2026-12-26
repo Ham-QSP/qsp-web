@@ -29,7 +29,7 @@ export interface TransmitBadge {
   text: string
   /** On the air. */
   filled: boolean
-  /** Another client is on the air. */
+  /** Another client is on the air, or what the rig does is no longer known. */
   dimmed: boolean
 }
 
@@ -45,18 +45,24 @@ function timeLeft(status: TransmitStatus, capability: TimeLimit | null, now: num
   return Math.max(0, status.since + capability.timeLimitSeconds * 1000 - now)
 }
 
-/** What the badge shows at [now], in ms since the epoch. */
-export function transmitBadge(status: TransmitStatus, capability: TimeLimit | null, now: number): TransmitBadge {
+/**
+ * What the badge shows at [now], in ms since the epoch. After an interruption of the connection, the state is the last
+ * one known: it may be over ([unknown]), so nothing is counted.
+ */
+export function transmitBadge(status: TransmitStatus, capability: TimeLimit | null, now: number, unknown = false): TransmitBadge {
   if (status.activity === 'receive') return {text: 'TX', filled: false, dimmed: false}
-  const look = {filled: true, dimmed: !status.own}
+  const look = {filled: true, dimmed: !status.own || unknown}
   if (status.activity === 'tune') return {text: 'TUNE', ...look}
-  const left = timeLeft(status, capability, now)
+  const left = unknown ? null : timeLeft(status, capability, now)
   const seconds = left === null ? Infinity : Math.ceil(left / 1000)
   return {text: seconds <= COUNTDOWN_SECONDS ? `TX ${seconds}` : 'TX', ...look}
 }
 
 /** In how many ms the badge changes with the time alone; null when it does not. */
-export function nextBadgeChange(status: TransmitStatus, capability: TimeLimit | null, now: number): number | null {
+export function nextBadgeChange(
+  status: TransmitStatus, capability: TimeLimit | null, now: number, unknown = false,
+): number | null {
+  if (unknown) return null
   const left = timeLeft(status, capability, now)
   if (left === null || left === 0) return null
   const countdown = COUNTDOWN_SECONDS * 1000
