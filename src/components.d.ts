@@ -26,6 +26,7 @@ declare module 'vue' {
     LoggedInCard: typeof import('./components/login/LoggedInCard.vue')['default']
     LoginButton: typeof import('./components/login/LoginButton.vue')['default']
     MainMenu: typeof import('./components/MainMenu.vue')['default']
+    MicrophoneTest: typeof import('./components/settings/preferences/MicrophoneTest.vue')['default']
     PendingInvitations: typeof import('./components/settings/station/PendingInvitations.vue')['default']
     PreferencesSettings: typeof import('./components/settings/preferences/PreferencesSettings.vue')['default']
     ProfileSettings: typeof import('./components/settings/profile/ProfileSettings.vue')['default']
