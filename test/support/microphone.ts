@@ -17,7 +17,7 @@
 
 import {vi} from 'vitest'
 
-type Device = {kind: string, deviceId: string, label: string}
+export type Device = {kind: string, deviceId: string, label: string}
 
 /** A track of a microphone, or the one sent to the agent. */
 export class FakeTrack extends EventTarget {

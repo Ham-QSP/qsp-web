@@ -117,6 +117,11 @@ export class Microphone {
     return opening.answer
   }
 
+  /** Whether the microphone that is open is the one these constraints ask for. */
+  isOpenedWith(constraints: MediaTrackConstraints): boolean {
+    return this.opened?.key === JSON.stringify(constraints)
+  }
+
   setGain(db: number): void {
     this.gainDb = db
     if (this.opened) this.opened.gain.gain.value = amplitude(db)

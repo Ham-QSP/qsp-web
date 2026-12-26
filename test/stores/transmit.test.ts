@@ -24,7 +24,7 @@ import {CONFIRMATION_LIMIT_MS, MICROPHONE_READY, useTransmitStore, VOICE_TAIL_MS
 import {WORKER_START_TIMEOUT_MS} from '@/rig/keepAlive'
 import {useTestPinia} from '../support/app'
 import {fakeDataChannel, transceiverBytes} from '../support/agent'
-import {installFakeMicrophone, installFakeWorker} from '../support/microphone'
+import {type Device, installFakeMicrophone, installFakeWorker} from '../support/microphone'
 import {FakeSender} from '../support/webrtc'
 
 const {START, KEEP_ALIVE, STOP, TUNE} = RigTransmitAction
@@ -679,6 +679,66 @@ describe('a press before the previous request was answered', () => {
     expect(orders()).toEqual([START, STOP, START])
   })
 
+  test('the end of an older transmission is not its answer', async () => {
+    const released = {state: RECEIVE, end: RigTransmitEnd.RELEASED}
+    await transmitting()
+    store.stopNow()
+    await hold()
+    store.stopNow()
+    expect(orders()).toEqual([START, STOP, START, STOP])
+    await says(released)
+    await hold()
+    expect(store.error).toMatch(/still ending/)
+    expect(orders()).toHaveLength(4)
+    await onTheAir()
+    await says(released)
+    await hold()
+    expect(orders().filter((action) => action === START)).toHaveLength(3)
+    await onTheAir()
+    expect(keptAlive()).toBe(true)
+  })
+
+  test('answers that come after the limit never drop the new transmission without a stop', async () => {
+    await unanswered()
+    await wait(CONFIRMATION_LIMIT_MS)
+    await hold()
+    // Those of the first one
+    await onTheAir()
+    await says({state: RECEIVE, end: RigTransmitEnd.RELEASED})
+    expect(orders()).toEqual([START, STOP, START, STOP])
+    expect(store.error).toBe('Transmission stopped by the station')
+    expectAtRest()
+    // Those of the second one are still to come
+    await hold()
+    expect(orders()).toHaveLength(4)
+    await onTheAir()
+    await says({state: RECEIVE, end: RigTransmitEnd.RELEASED})
+    await hold()
+    expect(orders().at(-1)).toBe(START)
+  })
+
+  test('a refusal that comes after the limit never drops the new transmission without a stop', async () => {
+    await unanswered()
+    await wait(CONFIRMATION_LIMIT_MS)
+    await hold()
+    await says({state: RECEIVE, end: RigTransmitEnd.REFUSED_BUSY})
+    expect(orders()).toEqual([START, STOP, START, STOP])
+    expectAtRest()
+  })
+
+  test('the refusal of a new transmission leaves the end of the previous one to come', async () => {
+    await transmitting()
+    store.stopNow()
+    await hold()
+    await says({state: TRANSMIT, own: true, end: RigTransmitEnd.REFUSED_BUSY})
+    expect(store.error).toBe('The radio is busy')
+    await says({state: RECEIVE, end: RigTransmitEnd.RELEASED})
+    await hold()
+    expect(orders().at(-1)).toBe(START)
+    await onTheAir()
+    expect(keptAlive()).toBe(true)
+  })
+
   test('without any answer it is possible again after the limit', async () => {
     await unanswered()
     await wait(CONFIRMATION_LIMIT_MS)
@@ -775,26 +835,89 @@ describe('without what it takes', () => {
     expectAtRest()
   })
 
-  test.each([
-    ['stay hidden', async () => {}],
-    ['are asked again meanwhile', async () => { void usePreferencesStore().refreshDevices() }],
-  ])('names of the microphones that %s do not let this press transmit', async (_, meanwhile) => {
+  test('names that come too late do not let another microphone transmit', async () => {
     const preferences = usePreferencesStore()
-    browser.devices = [{kind: 'audioinput', deviceId: 'usb', label: ''}, {kind: 'audiooutput', deviceId: 'out', label: 'Headset'}]
+    await preferences.chooseInput('usb')
+    const named = browser.devices
+    browser.devices = [{kind: 'audioinput', deviceId: '', label: ''}]
     await preferences.refreshDevices()
+    // The refresh of the press is superseded by one that answers later, with the names
+    let answer!: () => void
+    const late = new Promise<Device[]>((resolve) => { answer = () => resolve(named) })
     const refresh = preferences.refreshDevices
     vi.spyOn(preferences, 'refreshDevices').mockImplementationOnce(async () => {
       const mine = refresh()
-      await meanwhile()
+      vi.spyOn(navigator.mediaDevices, 'enumerateDevices').mockReturnValueOnce(late as never)
+      void refresh()
       await mine
     })
+    clock.loads = false
     await hold()
+    answer()
+    await settled()
+    expect(preferences.activeInputId).toBe('usb')
+    workers[0].tick()
+    await settled()
+    expect(browser.getUserMedia.mock.calls.map(([{audio}]) => audio.deviceId)).toEqual([undefined])
     expect(sent()).toEqual([])
-    expect(store.error).toBe('The microphones could not be identified: press again to transmit.')
+    expect(store.error).toBe('The microphone has changed: press again to transmit.')
     expectAtRest()
     store.release()
-    browser.devices = [{kind: 'audioinput', deviceId: 'usb', label: 'USB mic'}]
     await hold()
+    expect(browser.getUserMedia.mock.calls[1][0].audio.deviceId).toEqual({exact: 'usb'})
+    expect(sent()).toEqual([START])
+  })
+
+  test('a microphone chosen while the first one opens is not replaced by the other', async () => {
+    const request = browser.hold()
+    await hold()
+    await usePreferencesStore().chooseInput('laptop')
+    request.grant()
+    await settled()
+    expect(sent()).toEqual([])
+    expect(store.error).toBe('The microphone has changed: press again to transmit.')
+  })
+
+  test.each([
+    ['nothing', []],
+    ['the system default', ['', 'usb']],
+  ])('hidden names do not matter when %s was chosen', async (_, history) => {
+    const preferences = usePreferencesStore()
+    preferences.inputHistory = history
+    browser.devices = [{kind: 'audioinput', deviceId: 'default', label: 'Default'}]
+    await preferences.refreshDevices()
+    await hold()
+    expect(sent()).toEqual([START])
+    expect(browser.getUserMedia.mock.calls[0][0].audio.deviceId).toBeUndefined()
+  })
+
+  test('a chosen microphone that cannot be looked for does not transmit, and is told to be missing in the end', async () => {
+    const preferences = usePreferencesStore()
+    await preferences.chooseInput('usb')
+    const named = browser.devices
+    browser.devices = [{kind: 'audioinput', deviceId: '', label: ''}]
+    await preferences.refreshDevices()
+    const messages = []
+    for (let i = 0; i < 3; i++) {
+      await hold()
+      messages.push(store.error)
+      expectAtRest()
+      store.release()
+    }
+    const missing = 'The chosen microphone was not found: check the microphone in the preferences.'
+    expect(messages).toEqual(['The microphones could not be identified: press again to transmit.', missing, missing])
+    expect(sent()).toEqual([])
+    browser.devices = named
+    await hold()
+    expect(sent()).toEqual([START])
+  })
+
+  test('a chosen microphone known to be absent gives way to the next one', async () => {
+    const preferences = usePreferencesStore()
+    await preferences.chooseInput('laptop')
+    await preferences.chooseInput('gone')
+    await hold()
+    expect(browser.getUserMedia.mock.calls[0][0].audio.deviceId).toEqual({exact: 'laptop'})
     expect(sent()).toEqual([START])
   })
 

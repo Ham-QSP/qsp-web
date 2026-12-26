@@ -21,6 +21,7 @@ import {RigTransmitAction, RigTransmitEnd} from '@ham-qsp/proto-files'
 import {useAgentConnectionStore} from '@/stores/AgentConnection'
 import {useAgentControlStore} from '@/stores/agentControl'
 import {usePreferencesStore} from '@/stores/preferences'
+import {DEFAULT_DEVICE_ID} from '@/preferences/audioDeviceChoice'
 import {type KeepAliveClock, startKeepAlive} from '@/rig/keepAlive'
 import {Microphone, microphoneFailure} from '@/rig/microphone'
 import {PttGesture} from '@/rig/pttGesture'
@@ -34,6 +35,8 @@ export const CONFIRMATION_LIMIT_MS = 3000
 
 export const MICROPHONE_READY = 'The microphone is ready: press again to transmit.'
 const MICROPHONE_UNKNOWN = 'The microphones could not be identified: press again to transmit.'
+const MICROPHONE_NOT_FOUND = 'The chosen microphone was not found: check the microphone in the preferences.'
+const MICROPHONE_CHANGED = 'The microphone has changed: press again to transmit.'
 const MICROPHONE_LOST = 'Transmission stopped: the microphone was disconnected'
 const CANNOT_TRANSMIT = 'The transmission could not start.'
 const CANNOT_GO_ON = 'Transmission stopped: the browser could not keep it up'
@@ -51,8 +54,19 @@ interface Transmission {
   askedAt: number
   /** The agent said that this client is on the air. */
   confirmed: boolean
+  /** Its confirmation may be the one of an older transmission, so its end too. */
+  doubtful: boolean
   /** The stop to come, once the gesture asked for it. */
   tail: {timer: ReturnType<typeof setTimeout>, at: number} | null
+}
+
+/** A transmission whose STOP was sent, and whose end the agent has not told yet. */
+interface Stopped {
+  /**
+   * Until when nothing new is sent, because the late answers of this one would be taken for those of the new one. 0
+   * when it was confirmed: only its end is to come, which is told from the answer to a new request.
+   */
+  blocksUntil: number
 }
 
 /**
@@ -73,11 +87,10 @@ export const useTransmitStore = defineStore('transmit', () => {
   let transmission: Transmission | null = null
   /** What was asked and is not sent yet; a press is no longer wanted once released. Never with a transmission. */
   let request: {activity: Activity, wanted: boolean} | null = null
-  /**
-   * Until when to wait for the end of a transmission stopped before its confirmation. Its late answers would be taken
-   * for those of a new one, so nothing new is sent meanwhile.
-   */
-  let unansweredUntil = 0
+  /** From the oldest: the agent tells their ends in this order. */
+  let stopped: Stopped[] = []
+  /** The chosen microphone that the last press could not look for: the next one says so. */
+  let notFound: string | null = null
 
   /** Whether the message went out. */
   function send(action: RigTransmitAction): boolean {
@@ -102,7 +115,7 @@ export const useTransmitStore = defineStore('transmit', () => {
     return going
   }
 
-  /** Only when the agent said that nothing of this client is on the air, or when its channel is gone: sends no stop. */
+  /** Only when the agent said for sure that this transmission ended, or when its channel is gone: sends no stop. */
   function over() {
     forget()
   }
@@ -111,7 +124,8 @@ export const useTransmitStore = defineStore('transmit', () => {
     const going = forget()
     if (!going) return
     send(RigTransmitAction.STOP)
-    if (!going.confirmed) unansweredUntil = performance.now() + CONFIRMATION_LIMIT_MS
+    const answered = going.confirmed && !going.doubtful
+    stopped.push({blocksUntil: answered ? 0 : performance.now() + CONFIRMATION_LIMIT_MS})
   }
 
   /** Stops at once for a reason the gesture does not know. */
@@ -145,7 +159,7 @@ export const useTransmitStore = defineStore('transmit', () => {
     // On a connection that does not work, a message would be kept and go out later
     if (control.dataChannel?.readyState !== 'open' || state === 'disconnected' || state === 'failed') return CANNOT_TRANSMIT
     if (!allowed()) return endMessage(RigTransmitEnd.REFUSED_NOT_ALLOWED)
-    if (performance.now() < unansweredUntil) return STILL_ENDING
+    if (stopped.some(({blocksUntil}) => performance.now() < blocksUntil)) return STILL_ENDING
     return null
   }
 
@@ -157,7 +171,7 @@ export const useTransmitStore = defineStore('transmit', () => {
       return
     }
     request = null
-    transmission = {activity, askedAt: performance.now(), confirmed: false, tail: null}
+    transmission = {activity, askedAt: performance.now(), confirmed: false, doubtful: false, tail: null}
     if (!send(activity === 'tune' ? RigTransmitAction.TUNE : RigTransmitAction.START)) fail(CANNOT_TRANSMIT)
     else if (activity === 'transmit') microphone.setLive(true)
   }
@@ -201,9 +215,19 @@ export const useTransmitStore = defineStore('transmit', () => {
     else fail(reason)
   }
 
-  /** Whether the names of the microphones are known: without them, the chosen one may not be the one opened. */
+  /** Whether the browser tells the microphones, which it may hide until one is opened. */
   function microphonesKnown(): boolean {
     return preferences.presentInputs.some(({label}) => label !== '')
+  }
+
+  /**
+   * The microphone the user chose, when it is not seen while the browser hides them: it may be there, so another one
+   * is not to be used in its place. Null without a choice, or when the choice is present or known to be absent.
+   */
+  function unidentifiedChoice(): string | null {
+    const [chosen] = preferences.inputHistory
+    if (chosen === undefined || chosen === DEFAULT_DEVICE_ID || microphonesKnown()) return null
+    return preferences.presentInputs.some(({deviceId}) => deviceId === chosen) ? null : chosen
   }
 
   /** Transmits once the microphone is ready, unless the gesture gave up or the browser had to ask meanwhile. */
@@ -215,18 +239,21 @@ export const useTransmitStore = defineStore('transmit', () => {
     const running = keepAliveReady()
     let prompted: boolean
     try {
-      const known = microphonesKnown()
       const opened = await microphone.open(preferences.microphoneConstraints(), preferences.micGainDb)
       let track = opened.track
       prompted = opened.prompted
       if (left()) return
-      if (!known) {
+      if (unidentifiedChoice() !== null) {
+        // The browser may tell the microphones now that one is open
         await preferences.refreshDevices()
         if (left()) return
         const chosen = await microphone.open(preferences.microphoneConstraints(), preferences.micGainDb)
         if (left()) return
         track = chosen.track
         prompted ||= chosen.prompted
+      } else if (!microphonesKnown()) {
+        // For the preferences only: without a choice to look for, the microphone stays the same
+        void preferences.refreshDevices()
       }
       const sender = useAgentConnectionStore().audioSender
       if (!sender) throw new Error('No connection to send the voice on')
@@ -245,8 +272,13 @@ export const useTransmitStore = defineStore('transmit', () => {
       return
     }
     if (left()) return
+    // From here to the START nothing waits: what is checked is what is used
+    const unidentified = unidentifiedChoice()
+    const again = unidentified !== null && unidentified === notFound
+    notFound = unidentified
     if (!microphone.ready) fail(microphoneFailure(null))
-    else if (!microphonesKnown()) fail(MICROPHONE_UNKNOWN)
+    else if (unidentified !== null) fail(again ? MICROPHONE_NOT_FOUND : MICROPHONE_UNKNOWN)
+    else if (!microphone.isOpenedWith(preferences.microphoneConstraints())) fail(MICROPHONE_CHANGED)
     else if (!mine.wanted || prompted) fail(MICROPHONE_READY)
     else start('transmit')
   }
@@ -288,7 +320,8 @@ export const useTransmitStore = defineStore('transmit', () => {
     microphone.close()
     clock?.stop()
     clock = null
-    unansweredUntil = 0
+    stopped = []
+    notFound = null
   }
 
   /** To call before the connection is closed: stops the transmission, then closes the microphone. */
@@ -311,32 +344,49 @@ export const useTransmitStore = defineStore('transmit', () => {
 
   function agentSaid(status: TransmitStatus, before: TransmitStatus) {
     const ownOnAir = status.own && status.activity !== 'receive'
-    const wasOwn = before.own && before.activity !== 'receive'
     // Sent to the client that asked only, so always about a request of this one
     if (status.end !== null && isRefusal(status.end)) {
-      over()
-      unansweredUntil = 0
+      refused()
       error.value = endMessage(status.end)
       if (ownOnAir) send(RigTransmitAction.STOP)
       return
     }
-    if (!transmission) {
-      // On the air while nothing is asked, for example after a late answer
-      if (ownOnAir) send(RigTransmitAction.STOP)
-      else if (wasOwn || answersRequest(status, before)) unansweredUntil = 0
-      return
-    }
     if (ownOnAir) {
-      if (status.activity === transmission.activity) transmission.confirmed = true
-      else if (transmission.confirmed) stopNow()
+      if (!transmission) {
+        // On the air while nothing is asked, for example after a late answer
+        send(RigTransmitAction.STOP)
+      } else if (status.activity !== transmission.activity) {
+        if (transmission.confirmed) stopNow()
+      } else if (!transmission.confirmed) {
+        transmission.confirmed = true
+        // Only one is on the air at a time. An end still expected was skipped, or this is about the older one
+        transmission.doubtful = stopped.length > 0
+        stopped = []
+      }
       return
     }
-    if (transmission.confirmed || answersRequest(status, before)) {
-      // This client did not ask for this end; a tuning, however, ends by itself
-      const silent = transmission.activity === 'tune' ? null : ENDED_BY_STATION
+    const answers = answersRequest(status, before)
+    const wasOwn = before.own && before.activity !== 'receive'
+    // The ends come in order: the oldest stopped transmission is the first to end
+    const older = wasOwn || answers ? stopped.shift() : undefined
+    if (!transmission || !(transmission.confirmed || answers)) return
+    // This client did not ask for this end; a tuning, however, ends by itself
+    const silent = transmission.activity === 'tune' ? null : ENDED_BY_STATION
+    // Maybe the end of an older one: this one may still go on the air, so it is stopped too
+    if (transmission.doubtful || older) stopNow()
+    else over()
+    error.value = (status.end === null ? null : endMessage(status.end)) ?? silent
+  }
+
+  /** A refusal answers the oldest request that was not confirmed. */
+  function refused() {
+    const older = stopped.findIndex(({blocksUntil}) => blocksUntil > 0)
+    if (older < 0) {
       over()
-      error.value = (status.end === null ? null : endMessage(status.end)) ?? silent
+      return
     }
+    stopped.splice(older, 1)
+    stopNow()
   }
 
   /**
