@@ -16,13 +16,14 @@
  */
 
 import {RigTransmitEnd} from '@ham-qsp/proto-files'
-import type {FunctionCapability, LevelCapability} from './receiverControls'
+import {type FunctionCapability, type LevelCapability, snapLevel} from './receiverControls'
 
 /**
  * The transmit settings: power (PWR), microphone gain (MIC), speech compressor (CMP) and antenna tuner (TUN). The
  * microphone gain is kept by the browser, the others are the rig's.
  */
 export type TransmitControl = 'pwr' | 'mic' | 'cmp' | 'tun'
+export const TRANSMIT_CONTROLS: readonly TransmitControl[] = ['pwr', 'mic', 'cmp', 'tun']
 /** The settings that are a level of the rig. */
 export type TransmitLevel = 'pwr' | 'cmp'
 /** The settings that are a function of the rig. */
@@ -66,6 +67,11 @@ export function receiving(): TransmitStatus {
   return {activity: 'receive', own: false, end: null, since: null}
 }
 
+/** Somebody transmits or tunes, this client or another: the frequency, the mode and the band cannot change. */
+export function isOnTheAir(status: TransmitStatus): boolean {
+  return status.activity !== 'receive'
+}
+
 /** The settings to show, in order. None when the rig cannot transmit or this client may not. */
 export function availableTransmitControls(capabilities: TransmitCapabilities | null): TransmitControl[] {
   if (capabilities === null || !capabilities.allowed) return []
@@ -75,6 +81,72 @@ export function availableTransmitControls(capabilities: TransmitCapabilities | n
   if (capabilities.levels.cmp?.settable || capabilities.functions.cmp?.settable) controls.push('cmp')
   if (capabilities.functions.tun?.settable || capabilities.tune) controls.push('tun')
   return controls
+}
+
+/** The name of a setting, for the title of its menu. */
+export function transmitControlName(control: TransmitControl): string {
+  if (control === 'pwr') return 'Transmit power'
+  if (control === 'mic') return 'Microphone gain'
+  if (control === 'cmp') return 'Speech compressor'
+  return 'Antenna tuner'
+}
+
+/** The setting can be switched on or off as a function of the rig. */
+export function hasTransmitSwitch(control: TransmitControl, capabilities: TransmitCapabilities): boolean {
+  return (control === 'cmp' || control === 'tun') && capabilities.functions[control]?.settable === true
+}
+
+/**
+ * Whether the setting is on. Without a function of the rig, the compressor is on above its lowest level. The power and
+ * the microphone gain are neither on nor off.
+ */
+export function isTransmitControlActive(
+  control: TransmitControl, capabilities: TransmitCapabilities, settings: TransmitSettings,
+): boolean {
+  if (control === 'pwr' || control === 'mic') return false
+  if (control === 'tun' || capabilities.functions.cmp) return settings.functions[control] === true
+  return (settings.levels.cmp ?? 0) > (capabilities.levels.cmp?.min ?? 0)
+}
+
+/** The level from 0 to 1 within the range of the rig, or null when it is not known. */
+export function transmitLevelRatio(
+  control: TransmitControl, capabilities: TransmitCapabilities, settings: TransmitSettings,
+): number | null {
+  if (control !== 'pwr' && control !== 'cmp') return null
+  const capability = capabilities.levels[control]
+  const value = settings.levels[control]
+  if (!capability || value === undefined || capability.max <= capability.min) return null
+  return Math.min(1, Math.max(0, (value - capability.min) / (capability.max - capability.min)))
+}
+
+/** What a tap on a setting sends. */
+export type TransmitToggle =
+  | {kind: 'function', control: TransmitFunction, enabled: boolean}
+  | {kind: 'level', control: TransmitLevel, value: number}
+
+/**
+ * The command of a tap: the function switched when the rig has one, otherwise the compressor to its lowest level or
+ * back to the last one used. Null for a setting that is neither on nor off: a tap then opens its menu.
+ */
+export function transmitToggle(
+  control: TransmitControl,
+  capabilities: TransmitCapabilities,
+  settings: TransmitSettings,
+  lastCompressor: number | undefined,
+): TransmitToggle | null {
+  if (control === 'pwr' || control === 'mic') return null
+  const active = isTransmitControlActive(control, capabilities, settings)
+  if (hasTransmitSwitch(control, capabilities)) return {kind: 'function', control, enabled: !active}
+  const capability = capabilities.levels.cmp
+  if (control === 'tun' || capabilities.functions.cmp || !capability?.settable) return null
+  if (active) return {kind: 'level', control, value: capability.min}
+  return {kind: 'level', control, value: snapLevel(lastCompressor ?? (capability.min + capability.max) / 2, capability)}
+}
+
+/** A gain for people, with its sign. */
+export function formatGain(db: number): string {
+  const sign = db > 0 ? '+' : db < 0 ? '−' : ''
+  return `${sign}${Math.abs(db)} dB`
 }
 
 /** A refusal goes to the client that asked only, and changes nothing on the air. */

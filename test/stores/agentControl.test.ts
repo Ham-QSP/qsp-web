@@ -463,3 +463,29 @@ describe('the transmit settings', () => {
     expect(store.transmitSettings).toEqual({levels: {}, functions: {}})
   })
 })
+
+describe.each([
+  ['this client transmits', {state: RigTransmitState.TRANSMIT, own: true}],
+  ['another client transmits', {state: RigTransmitState.TRANSMIT, own: false}],
+  ['the antenna tuner is tuning', {state: RigTransmitState.TUNE, own: false}],
+])('while %s', (_, value) => {
+  test.each([
+    ['setFrequency', () => store.setFrequency(7_100_000)],
+    ['increaseFrequency', () => store.increaseFrequency(1000)],
+    ['setMode', () => store.setMode(VfoMode.CW)],
+    ['selectNextMode', () => store.selectNextMode()],
+    ['setBand', () => store.setBand(HAM_BANDS[0])],
+    ['bandUp', () => store.bandUp()],
+    ['bandDown', () => store.bandDown()],
+  ])('%s sends nothing and shows nothing, until the reception is back', async (_, command) => {
+    store.vfoState = {frequency: 7_000_000, mode: VfoMode.LSB, filterWidth: null}
+    await receive({case: 'transmitStateMessage', value})
+    const before = {...store.vfoState}
+    command()
+    expect(agent.sent()).toHaveLength(1) // the hello only
+    expect(store.vfoState).toEqual(before)
+    await receive({case: 'transmitStateMessage', value: {state: RigTransmitState.RECEIVE}})
+    command()
+    expect(agent.sent()).toHaveLength(2)
+  })
+})

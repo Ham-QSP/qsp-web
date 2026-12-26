@@ -48,6 +48,7 @@ import {
   type ReceiverState,
 } from "@/rig/receiverControls";
 import {
+  isOnTheAir,
   isRefusal,
   noTransmitSettings,
   receiving,
@@ -475,7 +476,9 @@ export const useAgentControlStore = defineStore('agentControl', {
       this.dataChannel.send(toBinary(AgentControlMessageSchema, functionMessage));
       this.transmitSettings.functions[control] = enabled;
     },
+    // While the rig is on the air, the agent refuses another frequency, mode or band: none is sent nor shown
     setFrequency(frequency: number) {
+      if (isOnTheAir(this.transmitStatus)) return;
       if (!isDataChannelReady(this.dataChannel, "set frequency")) {
         return;
       }
@@ -500,6 +503,7 @@ export const useAgentControlStore = defineStore('agentControl', {
       this.dataChannel.send(toBinary(AgentControlMessageSchema, frequencyMessage));
     },
     setMode(mode: VfoMode) {
+      if (isOnTheAir(this.transmitStatus)) return;
       if (!isDataChannelReady(this.dataChannel, "set mode")) {
         return;
       }
@@ -594,6 +598,7 @@ export const useAgentControlStore = defineStore('agentControl', {
     },
     /** Asks the transceiver for a band: it goes back to where it was on it, as with its own band keys. */
     setBand(band: HamBand) {
+      if (isOnTheAir(this.transmitStatus)) return;
       if (!isDataChannelReady(this.dataChannel, "change band")) {
         return;
       }
@@ -619,6 +624,7 @@ export const useAgentControlStore = defineStore('agentControl', {
       this.sendVfoOperation(RigVfoOperation.BAND_DOWN)
     },
     sendVfoOperation(operation: RigVfoOperation) {
+      if (isOnTheAir(this.transmitStatus)) return;
       if (!isDataChannelReady(this.dataChannel, "change band")) {
         return;
       }
@@ -643,6 +649,7 @@ export const useAgentControlStore = defineStore('agentControl', {
       this.dataChannel.send(toBinary(AgentControlMessageSchema, vfoOperationMessage));
     },
     increaseFrequency(increment: number) {
+      if (isOnTheAir(this.transmitStatus)) return;
       if (this.vfoState === null) {
         console.warn("Cannot increase frequency: VFO state is undefined");
         return;

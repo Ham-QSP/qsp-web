@@ -15,14 +15,16 @@
     along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-import {beforeEach, expect, test} from 'vitest'
+import {beforeEach, describe, expect, test} from 'vitest'
 import {drawFilterBadge} from '@/rig/filterBadge'
 import {drawReceiverBadge, type ReceiverBadgeStyle} from '@/rig/receiverBadge'
+import {nextBadgeChange, transmitBadge} from '@/rig/transmitBadge'
+import type {TransmitStatus} from '@/rig/transmitControls'
 import {installPath2D, recordingContext} from './support/canvas'
 
 const layout = {left: 10, top: 20, width: 34, height: 22}
 const style: ReceiverBadgeStyle = {
-  text: 'NR', active: true, ratio: null, pressed: false, color: 'blue', activeTextColor: 'white', fontFamily: 'mono',
+  text: 'NR', active: true, ratio: null, dimmed: false, color: 'blue', activeTextColor: 'white', fontFamily: 'mono',
 }
 
 beforeEach(installPath2D)
@@ -58,10 +60,16 @@ test.each([
   expect(badge(patch).named('fillRect')).toHaveLength(0)
 })
 
-test('a pressed badge is lighter', () => {
-  const drawn = badge({pressed: true, ratio: 1})
+test('a dimmed badge is lighter', () => {
+  const drawn = badge({dimmed: true, ratio: 1})
   expect(drawn.text.globalAlpha).toBe(0.6)
   expect(drawn.named('fillRect').map((call) => call.globalAlpha)).toEqual([0.6 * 0.35, 0.6])
+})
+
+test('a dimmed badge can keep its text readable', () => {
+  const drawn = badge({dimmed: true, dimmedTextColor: 'pale'})
+  expect(drawn.named('fill')[0].globalAlpha).toBe(0.6)
+  expect(drawn.text).toMatchObject({fillStyle: 'pale', globalAlpha: 1})
 })
 
 test('the filter badge shows its curve and its width', () => {
@@ -71,4 +79,47 @@ test('the filter badge shows its curve and its width', () => {
   expect(names.filter((name) => name === 'stroke')).toHaveLength(2) // the frame and the curve
   expect(names).toContain('fill')
   expect(calls.find((call) => call.name === 'fillText')?.args).toEqual(['2.4k', 71, 13])
+})
+
+describe('the TX badge', () => {
+  const limit = {timeLimitSeconds: 180}
+  const SINCE = 1_000_000
+  const status = (patch: Partial<TransmitStatus> = {}): TransmitStatus => (
+    {activity: 'transmit', own: true, end: null, since: SINCE, ...patch}
+  )
+  const after = (seconds: number) => SINCE + seconds * 1000
+
+  test('at receive it is an outline', () => {
+    expect(transmitBadge(status({activity: 'receive', own: false, since: null}), limit, SINCE)).toEqual({text: 'TX', filled: false, dimmed: false})
+  })
+
+  test('on the air it is filled, and dimmed when another client transmits', () => {
+    expect(transmitBadge(status(), limit, SINCE)).toEqual({text: 'TX', filled: true, dimmed: false})
+    expect(transmitBadge(status({own: false}), limit, SINCE)).toEqual({text: 'TX', filled: true, dimmed: true})
+  })
+
+  test('a tuning is told by its text, without a countdown', () => {
+    expect(transmitBadge(status({activity: 'tune'}), limit, after(170))).toEqual({text: 'TUNE', filled: true, dimmed: false})
+  })
+
+  test.each([[149.9, 'TX'], [150, 'TX 30'], [150.5, 'TX 30'], [151, 'TX 29'], [179.5, 'TX 1'], [181, 'TX 0']])(
+    'after %d s of 180 it says %s', (seconds, text) => {
+      expect(transmitBadge(status(), limit, after(seconds)).text).toBe(text)
+    })
+
+  test.each([null, {timeLimitSeconds: 0}])('without a time limit (%o) nothing is counted', (capability) => {
+    expect(transmitBadge(status(), capability, after(170)).text).toBe('TX')
+    expect(nextBadgeChange(status(), capability, after(0))).toBeNull()
+  })
+
+  test('it changes when the last 30 seconds start, then each second until the limit', () => {
+    expect(nextBadgeChange(status(), limit, after(0))).toBe(150_000)
+    expect(nextBadgeChange(status(), limit, after(150))).toBe(1000)
+    expect(nextBadgeChange(status(), limit, after(150.4))).toBe(600)
+    expect(nextBadgeChange(status(), limit, after(180))).toBeNull()
+  })
+
+  test.each([{activity: 'receive', since: null}, {activity: 'tune'}] as const)('%o does not change with time', (patch) => {
+    expect(nextBadgeChange(status(patch), limit, after(0))).toBeNull()
+  })
 })

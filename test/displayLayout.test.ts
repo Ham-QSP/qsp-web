@@ -17,7 +17,7 @@
 
 import {beforeAll, expect, test} from 'vitest'
 import {loadYoga, type Yoga} from 'yoga-layout/load'
-import {absoluteRect} from '@/rig/displayHitTest'
+import {absoluteRect, type Rect} from '@/rig/displayHitTest'
 import {type DisplayContent, freeLayout, layoutDisplay} from '@/rig/displayLayout'
 
 let yoga: Yoga
@@ -26,14 +26,17 @@ beforeAll(async () => {
   yoga = await loadYoga()
 })
 
-function rects(width: number, content: DisplayContent) {
-  const layout = layoutDisplay(yoga, width, 300, content)
+function rects(width: number, shown: Partial<DisplayContent>, height = 300) {
+  const content = {receiverCount: 0, showFilter: true, showTransmit: false, transmitCount: 0, ...shown}
+  const layout = layoutDisplay(yoga, width, height, content)
   const found = {
     root: absoluteRect(layout.rootNode),
     frequency: absoluteRect(layout.frequencyNode),
     mode: absoluteRect(layout.modeNode),
     filter: absoluteRect(layout.filterNode),
     receiver: layout.receiverNodes.map(absoluteRect),
+    tx: layout.transmitNode && absoluteRect(layout.transmitNode),
+    transmit: layout.transmitNodes.map(absoluteRect),
     inset: layout.inset,
   }
   freeLayout(layout)
@@ -73,4 +76,55 @@ test('without a filter its room is given back', () => {
 test('the layout changes at 600 px', () => {
   expect(rects(599, {receiverCount: 0, showFilter: true}).mode.width).toBe(72)
   expect(rects(600, {receiverCount: 0, showFilter: true}).mode.width).toBe(110)
+})
+
+const everything = {receiverCount: 6, showFilter: true, showTransmit: true, transmitCount: 4}
+
+test('on a wide display TX is as wide as the mode under the receiver badges, and the settings go two by two under it', () => {
+  const {mode, receiver, tx, transmit} = rects(800, everything)
+  expect(tx).toEqual({left: mode.left, top: receiver[5].top + 22 + 8, width: 110, height: 26})
+  expect(transmit.map(({left, top}) => [left - mode.left, top - tx!.top])).toEqual([[0, 30], [57, 30], [0, 56], [57, 56]])
+  expect(transmit[0]).toMatchObject({width: 53, height: 22})
+})
+
+test('without receiver badges TX goes right under the filter', () => {
+  const {filter, tx} = rects(800, {showTransmit: true})
+  expect(tx!.top).toBe(filter.top + 26 + 8)
+})
+
+test('on a narrow display the transmit badges have their own row, TX first and wider', () => {
+  const {mode, receiver, tx, transmit, frequency} = rects(360, everything)
+  expect(tx).toMatchObject({left: mode.left, width: 72, height: 26})
+  expect(tx!.top).toBe(receiver[0].top + 26 + 8)
+  expect(transmit.map(({top}) => top)).toEqual(Array(4).fill(tx!.top))
+  expect(transmit[0]).toMatchObject({left: tx!.left + 72 + 8, width: 34})
+  expect(frequency.top).toBe(tx!.top + 26 + 8)
+})
+
+test.each([360, 599, 600, 1200])('at %i px nothing overlaps nor leaves the display', (width) => {
+  const {root, frequency, mode, filter, receiver, tx, transmit} = rects(width, everything, 600)
+  const parts: Rect[] = [frequency, mode, filter, ...receiver, tx!, ...transmit]
+  expect(parts).toHaveLength(14)
+  for (const part of parts) {
+    expect(part.left).toBeGreaterThanOrEqual(root.left)
+    expect(part.top).toBeGreaterThanOrEqual(root.top)
+    expect(part.left + part.width).toBeLessThanOrEqual(root.left + root.width)
+    expect(part.top + part.height).toBeLessThanOrEqual(root.top + root.height)
+  }
+  parts.forEach((a, index) => parts.slice(index + 1).forEach((b) => {
+    const apart = a.left + a.width <= b.left || b.left + b.width <= a.left || a.top + a.height <= b.top || b.top + b.height <= a.top
+    expect(apart, `${JSON.stringify(a)} and ${JSON.stringify(b)}`).toBe(true)
+  }))
+})
+
+test.each([360, 1200])('at %i px, without transmit badges there is no node for them', (width) => {
+  const {tx, transmit} = rects(width, {receiverCount: 6})
+  expect(tx).toBeNull()
+  expect(transmit).toEqual([])
+})
+
+test.each([360, 1200])('at %i px, TX alone takes no room for the settings', (width) => {
+  const {tx, transmit} = rects(width, {receiverCount: 6, showTransmit: true})
+  expect(tx).not.toBeNull()
+  expect(transmit).toEqual([])
 })

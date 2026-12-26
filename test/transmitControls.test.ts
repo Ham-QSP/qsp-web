@@ -17,7 +17,14 @@
 
 import {describe, expect, test} from 'vitest'
 import {RigTransmitEnd} from '@ham-qsp/proto-files'
-import {availableTransmitControls, endMessage, type TransmitCapabilities} from '../src/rig/transmitControls.ts'
+import {
+  availableTransmitControls,
+  endMessage,
+  formatGain,
+  isTransmitControlActive,
+  type TransmitCapabilities,
+  transmitToggle,
+} from '../src/rig/transmitControls.ts'
 
 const settable = {readable: true, settable: true, min: 0, max: 1, step: 0.01}
 const full: TransmitCapabilities = {
@@ -63,6 +70,38 @@ describe('the settings offered', () => {
       .toEqual(['mic', 'tun'])
     expect(availableTransmitControls({...full, levels: {}, functions: {}, tune: true})).toEqual(['mic', 'tun'])
   })
+})
+
+describe('a setting switched on or off', () => {
+  const settings = (cmp?: boolean, level?: number) => (
+    {levels: level === undefined ? {} : {cmp: level}, functions: cmp === undefined ? {} : {cmp}}
+  )
+  const levelOnly: TransmitCapabilities = {...full, functions: {}}
+
+  test('a function is switched, whatever its level', () => {
+    expect(transmitToggle('cmp', full, settings(false, 0.5), undefined)).toEqual({kind: 'function', control: 'cmp', enabled: true})
+    expect(transmitToggle('cmp', full, settings(true, 0), undefined)).toEqual({kind: 'function', control: 'cmp', enabled: false})
+    expect(transmitToggle('tun', full, settings(), undefined)).toEqual({kind: 'function', control: 'tun', enabled: true})
+  })
+
+  test('without a function, the compressor is on above its lowest level, and comes back to the last one', () => {
+    expect(isTransmitControlActive('cmp', levelOnly, settings(undefined, 0))).toBe(false)
+    expect(isTransmitControlActive('cmp', levelOnly, settings(undefined, 0.3))).toBe(true)
+    expect(transmitToggle('cmp', levelOnly, settings(undefined, 0.3), 0.3)).toEqual({kind: 'level', control: 'cmp', value: 0})
+    expect(transmitToggle('cmp', levelOnly, settings(undefined, 0), 0.3)).toEqual({kind: 'level', control: 'cmp', value: 0.3})
+    expect(transmitToggle('cmp', levelOnly, settings(undefined, 0), undefined)).toEqual({kind: 'level', control: 'cmp', value: 0.5})
+  })
+
+  test('what has no switch has nothing to toggle', () => {
+    expect(transmitToggle('pwr', full, settings(), undefined)).toBeNull()
+    expect(transmitToggle('mic', full, settings(), undefined)).toBeNull()
+    expect(transmitToggle('tun', {...full, functions: {}}, settings(), undefined)).toBeNull()
+    expect(isTransmitControlActive('pwr', full, {levels: {pwr: 1}, functions: {}})).toBe(false)
+  })
+})
+
+test('a gain is told with its sign', () => {
+  expect([-20, 0, 6].map(formatGain)).toEqual(['−20 dB', '0 dB', '+6 dB'])
 })
 
 describe('the end of a transmission, in words', () => {

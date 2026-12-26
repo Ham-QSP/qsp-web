@@ -15,13 +15,16 @@
     along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-import {beforeEach, expect, test, vi} from 'vitest'
+import {beforeEach, describe, expect, test, vi} from 'vitest'
 import {nextTick} from 'vue'
 import {flushPromises} from '@vue/test-utils'
 import {VSlider, VSwitch} from 'vuetify/components'
 import {RigFunction, RigLevel, RigVfoMode} from '@ham-qsp/proto-files'
 import TransceiverControl from '@/components/TransceiverControl.vue'
 import {useAgentControlStore, VfoMode} from '@/stores/agentControl'
+import {useTransmitStore} from '@/stores/transmit'
+import {usePreferencesStore} from '@/stores/preferences'
+import type {TransmitCapabilities, TransmitStatus} from '@/rig/transmitControls'
 import {button, element, mountApp, useTestPinia} from '../support/app'
 import {fakeDataChannel, transceiverBytes} from '../support/agent'
 import {installPath2D, recordingContext} from '../support/canvas'
@@ -64,7 +67,7 @@ function on(text: string) {
   return text.includes('.') && text.length > 4 ? {x: x + 20, y: y + 10} : {x, y}
 }
 
-async function setUp(connected = true) {
+async function setUp(connected = true, transmit: TransmitCapabilities | null = null) {
   const pinia = useTestPinia()
   store = useAgentControlStore()
   agent = fakeDataChannel()
@@ -86,6 +89,7 @@ async function setUp(connected = true) {
         preampDb: [],
         attenuatorDb: [12, 20],
       },
+      transmit,
     }
   }
   const {wrapper} = await mountApp(TransceiverControl, {pinia})
@@ -98,7 +102,7 @@ async function setUp(connected = true) {
 
 function fire(type: string, at: {x: number, y: number}, init: PointerEventInit = {}) {
   const event = new PointerEvent(type, {
-    bubbles: true, cancelable: true, pointerId: 1, pointerType: 'mouse', button: 0, clientX: at.x, clientY: at.y, ...init,
+    bubbles: true, cancelable: true, pointerId: 1, isPrimary: true, pointerType: 'mouse', button: 0, clientX: at.x, clientY: at.y, ...init,
   })
   Object.defineProperties(event, {offsetX: {value: at.x}, offsetY: {value: at.y}})
   canvas.dispatchEvent(event)
@@ -389,4 +393,450 @@ test('leaving during a drag sends the last frequency and frees the context menu'
   const context = new Event('contextmenu', {cancelable: true, bubbles: true})
   document.body.dispatchEvent(context)
   expect(context.defaultPrevented).toBe(false)
+})
+
+describe('transmitting', () => {
+  const AMBER = '#FFB547'
+  const RED = '#FF6B6B'
+  const full: TransmitCapabilities = {
+    allowed: true, timeLimitSeconds: 180, tune: true,
+    levels: {pwr: level, cmp: level}, functions: {cmp: switchable, tun: switchable},
+  }
+  let transmit: ReturnType<typeof useTransmitStore>
+  let asked: string[]
+
+  /** With a transmit store that only notes what the gestures ask. */
+  async function setUpTransmitter(capability: TransmitCapabilities = full) {
+    const wrapper = await setUp(true, capability)
+    transmit = useTransmitStore()
+    asked = []
+    for (const action of ['press', 'release', 'cancel', 'stopNow', 'tune'] as const) {
+      vi.spyOn(transmit, action).mockImplementation(() => { asked.push(action) })
+    }
+    return wrapper
+  }
+
+  async function air(status: Partial<TransmitStatus>) {
+    store.transmitStatus = {activity: 'receive', own: false, end: null, since: null, ...status}
+    await nextTick()
+  }
+  const onTheAir = (own = true) => air({activity: 'transmit', own, since: Date.now()})
+  /** The commands sent, without the STOP of the transmit store, which nothing asked in these tests. */
+  const commands = () => agent.sent().slice(1).flatMap(({message}) => {
+    const said = message.case === 'transceiver' ? message.value.transceiverMessage : undefined
+    return said && said.case !== 'transmitCommandMessage' ? [said] : []
+  })
+
+  /** How the badge with this text is drawn: its last shape before the text. */
+  function look(text: string) {
+    const start = drawing.calls.map((call) => call.name).lastIndexOf('clearRect')
+    const calls = drawing.calls.slice(start)
+    const index = calls.findIndex((call) => call.name === 'fillText' && call.args[0] === text)
+    if (index < 0) throw new Error(`"${text}" is not drawn`)
+    const shape = calls.slice(0, index).findLast((call) => call.name === 'fill' || call.name === 'stroke')
+    const filled = shape?.name === 'fill'
+    // The frequency comes first, without a shape
+    return {filled, color: filled ? shape?.fillStyle : shape?.strokeStyle, alpha: (shape ?? calls[index]).globalAlpha}
+  }
+
+  test('a transmitter sees the amber settings and the red outline of TX', async () => {
+    await setUpTransmitter()
+    expect(texts()).toEqual(expect.arrayContaining(['TX', 'PWR', 'MIC', 'CMP', 'TUN']))
+    expect(look('TX')).toEqual({filled: false, color: RED, alpha: 1})
+    for (const setting of ['PWR', 'MIC', 'CMP', 'TUN']) expect(look(setting)).toMatchObject({filled: false, color: AMBER})
+    store.transmitSettings.functions.tun = true
+    await nextTick()
+    expect(look('TUN')).toMatchObject({filled: true, color: AMBER})
+  })
+
+  test('the red comes from the agent only: outlined after the press, filled once confirmed', async () => {
+    await setUpTransmitter()
+    fire('pointerdown', on('TX'))
+    await nextTick()
+    expect(asked).toEqual(['press'])
+    expect(look('TX').filled).toBe(false)
+    await onTheAir()
+    expect(look('TX')).toEqual({filled: true, color: RED, alpha: 1})
+    await onTheAir(false)
+    expect(look('TX')).toEqual({filled: true, color: RED, alpha: 0.6})
+    await air({activity: 'tune', own: true, since: Date.now()})
+    expect(look('TUNE')).toEqual({filled: true, color: RED, alpha: 1})
+    await air({})
+    expect(look('TX').filled).toBe(false)
+  })
+
+  test('the text of a dimmed badge stays readable', async () => {
+    await setUpTransmitter()
+    await onTheAir(false)
+    const start = drawing.calls.map((call) => call.name).lastIndexOf('clearRect')
+    for (const text of ['TX', 'LSB', '40m']) {
+      const drawn = drawing.calls.slice(start).find((call) => call.name === 'fillText' && call.args[0] === text)
+      expect(drawn).toMatchObject({fillStyle: '#E6E9EF', globalAlpha: 1})
+    }
+  })
+
+  test('the drawing follows the height of the display, even when the browser does not tell the change', async () => {
+    // Up and down again within a frame, a ResizeObserver sees nothing
+    vi.stubGlobal('ResizeObserver', class { observe() {} disconnect() {} })
+    vi.mocked(HTMLCanvasElement.prototype.getBoundingClientRect).mockImplementation(() => (
+      {left: 0, top: 0, width: 360, height: parseFloat(canvas?.style.height) || 220} as never
+    ))
+    await setUpTransmitter({...full, allowed: false})
+    for (const own of [{activity: 'transmit', since: 0}, {}] as const) {
+      const before = canvas.height
+      await air(own)
+      expect(canvas.height).not.toBe(before)
+      expect(canvas.height).toBe(parseFloat(canvas.style.height))
+    }
+  })
+
+  test('the last 30 seconds are counted, each second', async () => {
+    await setUpTransmitter()
+    vi.useFakeTimers()
+    await onTheAir()
+    await vi.advanceTimersByTimeAsync(149_000)
+    expect(texts()).toContain('TX')
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(texts()).toContain('TX 30')
+    await vi.advanceTimersByTimeAsync(1000)
+    expect(texts()).toContain('TX 29')
+    await vi.advanceTimersByTimeAsync(28_000)
+    expect(texts()).toContain('TX 1')
+    await air({})
+    expect(texts()).toContain('TX')
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  test('the release counts wherever the pointer is, and does nothing else', async () => {
+    await setUpTransmitter()
+    const capture = vi.spyOn(canvas, 'setPointerCapture')
+    fire('pointerdown', on('TX'), {pointerType: 'touch', pointerId: 4})
+    expect(capture).toHaveBeenCalledWith(4)
+    fire('pointermove', on('LSB'), {pointerType: 'touch', pointerId: 4})
+    fire('pointerup', on('LSB'), {pointerType: 'touch', pointerId: 4})
+    fire('lostpointercapture', on('LSB'), {pointerType: 'touch', pointerId: 4})
+    fire('click', on('LSB'))
+    await flushPromises()
+    expect(asked).toEqual(['press', 'release'])
+    expect(menu()).toBeNull()
+    expect(commands()).toEqual([])
+    // The next click counts again
+    fire('pointerdown', on('LSB'))
+    await pickMenu('LSB')
+    expect(menu()).not.toBeNull()
+  })
+
+  test('a press on TX that slides over the frequency does not move it', async () => {
+    await setUpTransmitter()
+    const from = on('TX')
+    vi.useFakeTimers()
+    fire('pointerdown', from)
+    fire('pointermove', {x: from.x - 200, y: from.y - 100}, {button: -1, buttons: 1})
+    vi.advanceTimersByTime(700)
+    fire('pointerup', {x: from.x - 200, y: from.y - 100})
+    expect(asked).toEqual(['press', 'release'])
+    expect(commands()).toEqual([])
+    expect(menu()).toBeNull()
+  })
+
+  test('a drag of the frequency that ends on TX does not transmit', async () => {
+    await setUpTransmitter()
+    drag()
+    fire('pointermove', on('TX'))
+    fire('pointerup', on('TX'))
+    fire('click', on('TX'))
+    expect(asked).toEqual([])
+  })
+
+  test.each([
+    ['a cancelled pointer', () => fire('pointercancel', on('TX'))],
+    ['a lost capture', () => fire('lostpointercapture', on('TX'))],
+    ['a window that loses the focus', () => window.dispatchEvent(new Event('blur'))],
+    ['a hidden page', () => {
+      vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+      document.dispatchEvent(new Event('visibilitychange'))
+    }],
+  ])('%s during a hold interrupts it, and the next press counts', async (_, interrupt) => {
+    await setUpTransmitter()
+    interrupt()
+    expect(asked).toEqual([])
+    fire('pointerdown', on('TX'))
+    interrupt()
+    fire('pointerup', on('TX'))
+    expect(asked).toEqual(['press', 'cancel'])
+    fire('pointerdown', on('TX'))
+    expect(asked).toEqual(['press', 'cancel', 'press'])
+  })
+
+  test('a page shown again does not interrupt', async () => {
+    await setUpTransmitter()
+    fire('pointerdown', on('TX'))
+    vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('visible')
+    document.dispatchEvent(new Event('visibilitychange'))
+    expect(asked).toEqual(['press'])
+  })
+
+  test('leaving the display stops at once', async () => {
+    const wrapper = await setUpTransmitter()
+    fire('pointerdown', on('TX'))
+    wrapper.unmount()
+    window.dispatchEvent(new Event('blur'))
+    expect(asked).toEqual(['press', 'stopNow'])
+  })
+
+  test('a second finger neither starts nor ends a transmission', async () => {
+    await setUpTransmitter()
+    const second = {pointerType: 'touch', pointerId: 2, isPrimary: false}
+    fire('pointerdown', on('TX'), second)
+    fire('pointerup', on('TX'), second)
+    expect(asked).toEqual([])
+    fire('pointerdown', on('TX'), {pointerType: 'touch'})
+    for (const text of ['TX', 'NR', '7.100.000']) {
+      fire('pointerdown', on(text), second)
+      fire('pointerup', on(text), second)
+    }
+    fire('pointercancel', on('TX'), second)
+    expect(asked).toEqual(['press'])
+    expect(document.body.querySelector('.frequency-slider')).toBeNull()
+    fire('pointerup', on('TX'), {pointerType: 'touch'})
+    expect(asked).toEqual(['press', 'release'])
+  })
+
+  test('TX pressed with another pointer during a drag does nothing', async () => {
+    await setUpTransmitter()
+    drag()
+    fire('pointerdown', on('TX'), {pointerType: 'touch', pointerId: 2})
+    expect(asked).toEqual([])
+  })
+
+  test.each([{button: 2}, {button: 1}, {ctrlKey: true}])('a mouse press with %o does not transmit', async (init) => {
+    await setUpTransmitter()
+    fire('pointerdown', on('TX'), init)
+    fire('pointerup', on('TX'), init)
+    expect(asked).toEqual([])
+  })
+
+  test('a right button pressed during a hold changes nothing: the release of the left one ends it', async () => {
+    await setUpTransmitter()
+    fire('pointerdown', on('TX'), {buttons: 1})
+    // A browser tells the other buttons with moves, and the release once none is pressed
+    fire('pointermove', on('TX'), {button: 2, buttons: 3})
+    expect(asked).toEqual(['press'])
+    fire('pointermove', on('TX'), {button: 0, buttons: 2})
+    expect(asked).toEqual(['press', 'release'])
+    fire('pointerup', on('TX'), {button: 2, buttons: 0})
+    expect(asked).toEqual(['press', 'release'])
+  })
+
+  test('a long press on TX opens no context menu', async () => {
+    await setUpTransmitter()
+    expect(fire('pointerdown', on('TX'), {pointerType: 'touch'}).defaultPrevented).toBe(true)
+    expect(fire('contextmenu', on('TX')).defaultPrevented).toBe(true)
+  })
+
+  test('a simple member sees TX only while somebody is on the air, and cannot use it', async () => {
+    await setUpTransmitter({...full, allowed: false})
+    for (const text of ['TX', 'PWR', 'MIC', 'CMP', 'TUN']) expect(texts()).not.toContain(text)
+    await onTheAir(false)
+    expect(look('TX')).toEqual({filled: true, color: RED, alpha: 0.6})
+    expect(texts()).not.toContain('PWR')
+    vi.mocked(transmit.press).mockRestore()
+    tap('TX')
+    fire('pointermove', on('TX'))
+    await nextTick()
+    expect(canvas.style.cursor).toBe('default')
+    expect(menu()).toBeNull()
+    expect(agent.sent()).toHaveLength(1) // the hello only
+    await air({})
+    expect(texts()).not.toContain('TX')
+  })
+
+  test('without the capability nothing is shown, even on the air', async () => {
+    await setUp()
+    await onTheAir(false)
+    expect(texts()).not.toContain('TX')
+  })
+
+  test('the pointer tells that TX and the settings can be pressed', async () => {
+    await setUpTransmitter()
+    for (const text of ['TX', 'PWR']) {
+      fire('pointermove', on(text))
+      await nextTick()
+      expect(canvas.style.cursor).toBe('pointer')
+    }
+  })
+
+  describe('while somebody is on the air', () => {
+    test('the frequency, the mode and the band are dimmed and do nothing', async () => {
+      await setUpTransmitter()
+      expect(['7.100.000', 'LSB', '40m'].map((text) => look(text).alpha)).toEqual([1, 1, 1])
+      await onTheAir(false)
+      expect(['7.100.000', 'LSB', '40m'].map((text) => look(text).alpha)).toEqual([0.6, 0.6, 0.6])
+      for (const text of ['LSB', '40m']) {
+        tap(text)
+        await flushPromises()
+        expect(menu()).toBeNull()
+      }
+      fire('pointerdown', on('7.100.000'))
+      await nextTick()
+      expect(document.body.querySelector('.frequency-slider')).toBeNull()
+      fire('pointermove', on('7.100.000'))
+      await nextTick()
+      expect(canvas.style.cursor).toBe('not-allowed')
+      await air({})
+      expect(look('LSB').alpha).toBe(1)
+    })
+
+    test('the receiver and the settings still work', async () => {
+      await setUpTransmitter()
+      await onTheAir()
+      tap('NR')
+      tap('CMP')
+      expect(commands()).toHaveLength(2)
+    })
+
+    test('a drag under way ends without another frequency, on the one of the agent', async () => {
+      await setUpTransmitter()
+      const {from} = await heldBack()
+      const before = commands().length
+      await onTheAir(false)
+      expect(document.body.querySelector('.frequency-slider')).toBeNull()
+      expect(store.vfoState!.frequency).toBe(7_100_000)
+      expect(shown()).toBe(7_100_000)
+      fire('pointerup', from)
+      expect(commands()).toHaveLength(before)
+    })
+
+    test.each(['LSB', '40m'])('the menu of %s closes', async (text) => {
+      await setUpTransmitter()
+      await pickMenu(text)
+      expect(menu()).not.toBeNull()
+      await onTheAir(false)
+      await flushPromises()
+      expect(menu()).toBeNull()
+    })
+  })
+
+  describe('the settings', () => {
+    const slider = (wrapper: Awaited<ReturnType<typeof setUp>>) => wrapper.findComponent(VSlider)
+
+    test.each([['PWR', 'Transmit power'], ['MIC', 'Microphone gain']])('a tap on %s opens its slider', async (text, title) => {
+      const wrapper = await setUpTransmitter()
+      tap(text)
+      await flushPromises()
+      expect(menu()?.textContent).toContain(title)
+      expect(slider(wrapper).exists()).toBe(true)
+      expect(wrapper.findComponent(VSwitch).exists()).toBe(false)
+      expect(commands()).toEqual([])
+    })
+
+    test.each([['CMP', RigFunction.COMPRESSOR], ['TUN', RigFunction.TUNER]])('a tap on %s switches it on, then off', async (text, rigFunction) => {
+      await setUpTransmitter()
+      tap(text)
+      expect(agent.last()).toMatchObject({case: 'functionMessage', value: {function: rigFunction, enabled: true}})
+      await nextTick()
+      tap(text)
+      expect(agent.last()).toMatchObject({case: 'functionMessage', value: {function: rigFunction, enabled: false}})
+      expect(menu()).toBeNull()
+    })
+
+    test('a compressor without a switch comes back to its last level', async () => {
+      await setUpTransmitter({...full, functions: {}})
+      store.transmitSettings.levels.cmp = 0.3
+      await nextTick()
+      tap('CMP')
+      expect(agent.last()).toMatchObject({case: 'levelMessage', value: {level: RigLevel.COMPRESSOR, value: 0}})
+      await nextTick()
+      tap('CMP')
+      expect(agent.last().value.value).toBeCloseTo(0.3)
+    })
+
+    test('a tap on a tuner that can only tune opens its menu, and does not transmit', async () => {
+      await setUpTransmitter({...full, functions: {}})
+      tap('TUN')
+      await flushPromises()
+      expect(menu()?.textContent).toContain('Tune now')
+      expect(asked).toEqual([])
+      expect(commands()).toEqual([])
+    })
+
+    test('a long press opens the menu without switching', async () => {
+      const wrapper = await setUpTransmitter()
+      vi.useFakeTimers()
+      const at = on('CMP')
+      fire('pointerdown', at, {pointerType: 'touch'})
+      vi.advanceTimersByTime(600)
+      await nextTick()
+      expect(menu()?.textContent).toContain('Speech compressor')
+      expect(wrapper.findComponent(VSwitch).exists()).toBe(true)
+      expect(slider(wrapper).exists()).toBe(true)
+      fire('pointerup', at, {pointerType: 'touch'})
+      fire('click', at)
+      expect(commands()).toEqual([])
+    })
+
+    test('the switch and the level of the compressor go to the rig', async () => {
+      const wrapper = await setUpTransmitter()
+      await openMenu('CMP')
+      wrapper.findComponent(VSwitch).vm.$emit('update:modelValue', true)
+      expect(agent.last()).toMatchObject({case: 'functionMessage', value: {function: RigFunction.COMPRESSOR, enabled: true}})
+      slider(wrapper).vm.$emit('end', 0.4)
+      expect(agent.last()).toMatchObject({case: 'levelMessage', value: {level: RigLevel.COMPRESSOR}})
+      expect(agent.last().value.value).toBeCloseTo(0.4)
+    })
+
+    test('the power goes to the rig at most each 100 ms, and at the release', async () => {
+      const wrapper = await setUpTransmitter()
+      await openMenu('PWR')
+      slider(wrapper).vm.$emit('update:modelValue', 0.2)
+      slider(wrapper).vm.$emit('update:modelValue', 0.3)
+      await nextTick()
+      expect(menu()?.textContent).toContain('30 %')
+      expect(commands()).toHaveLength(1)
+      slider(wrapper).vm.$emit('end', 0.5)
+      expect(commands()).toHaveLength(2)
+      expect(agent.last()).toMatchObject({case: 'levelMessage', value: {level: RigLevel.RF_POWER, value: 0.5}})
+    })
+
+    test('a menu closed during the slide sends the last power', async () => {
+      const wrapper = await setUpTransmitter()
+      await openMenu('PWR')
+      slider(wrapper).vm.$emit('update:modelValue', 0.2)
+      slider(wrapper).vm.$emit('update:modelValue', 0.6)
+      wrapper.findComponent({name: 'VMenu'}).vm.$emit('update:modelValue', false)
+      expect(agent.last()).toMatchObject({value: {level: RigLevel.RF_POWER}})
+      expect(agent.last().value.value).toBeCloseTo(0.6)
+    })
+
+    test('the microphone gain goes from -20 to 20 dB, and stays in the browser', async () => {
+      const wrapper = await setUpTransmitter()
+      await openMenu('MIC')
+      expect(slider(wrapper).props()).toMatchObject({min: -20, max: 20, step: 1, modelValue: 0})
+      slider(wrapper).vm.$emit('update:modelValue', 6)
+      await nextTick()
+      expect(usePreferencesStore().micGainDb).toBe(6)
+      expect(menu()?.textContent).toContain('+6 dB')
+      slider(wrapper).vm.$emit('end', 7)
+      expect(usePreferencesStore().micGainDb).toBe(7)
+      expect(commands()).toEqual([])
+    })
+
+    test('"Tune now" tunes without closing the menu, and is disabled on the air', async () => {
+      await setUpTransmitter()
+      await openMenu('TUN')
+      await button('Tune now').trigger('click')
+      expect(asked).toEqual(['tune'])
+      expect(menu()).not.toBeNull()
+      await onTheAir(false)
+      expect(button('Tune now').element.disabled).toBe(true)
+      expect(menu()).not.toBeNull()
+    })
+
+    test('a rig that cannot start a tuning has no "Tune now"', async () => {
+      await setUpTransmitter({...full, tune: false})
+      await openMenu('TUN')
+      expect(menu()?.textContent).toContain('Antenna tuner')
+      expect(menu()?.textContent).not.toContain('Tune now')
+    })
+  })
 })

@@ -40,6 +40,7 @@ declare module 'vue' {
     StationGeneralSettings: typeof import('./components/settings/station/StationGeneralSettings.vue')['default']
     StationsSettings: typeof import('./components/settings/station/StationsSettings.vue')['default']
     TransceiverControl: typeof import('./components/TransceiverControl.vue')['default']
+    TransmitControlMenu: typeof import('./components/rig/TransmitControlMenu.vue')['default']
     UserDetailSettings: typeof import('./components/settings/admin/UserDetailSettings.vue')['default']
     UsersSettings: typeof import('./components/settings/admin/UsersSettings.vue')['default']
   }
