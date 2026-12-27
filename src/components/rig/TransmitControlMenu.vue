@@ -68,7 +68,7 @@
 
 <script setup lang="ts">
 import {formatLevel, type LevelCapability} from '@/rig/receiverControls'
-import {formatGain, type TransmitControl, transmitControlName} from '@/rig/transmitControls'
+import {formatGain, shownLevelRatio, type TransmitControl, transmitControlName} from '@/rig/transmitControls'
 
 const props = defineProps<{
   control: TransmitControl
@@ -95,8 +95,8 @@ const levelText = computed(() => {
   if (!props.level) return ''
   const value = props.value ?? props.level.min
   if (props.control === 'mic') return formatGain(value)
-  if (props.level.max <= props.level.min) return formatLevel(0)
-  return formatLevel((value - props.level.min) / (props.level.max - props.level.min))
+  if (props.control === 'tun') return ''
+  return formatLevel(shownLevelRatio(props.control, value, props.level))
 })
 </script>
 

@@ -108,7 +108,18 @@ export function isTransmitControlActive(
   return (settings.levels.cmp ?? 0) > (capabilities.levels.cmp?.min ?? 0)
 }
 
-/** The level from 0 to 1 within the range of the rig, or null when it is not known. */
+/**
+ * A level as the rig shows it, from 0 to 1. The power is already a part of the full power: 0.1 is 10 % on the rig, even
+ * when its range starts at 5 %. The compressor is told within its range.
+ */
+export function shownLevelRatio(
+  control: TransmitLevel, value: number, {min, max}: Pick<LevelCapability, 'min' | 'max'>,
+): number {
+  if (max <= min) return 0
+  return Math.min(1, Math.max(0, control === 'pwr' ? value : (value - min) / (max - min)))
+}
+
+/** The level of a setting as the rig shows it, from 0 to 1, or null when it is not known. */
 export function transmitLevelRatio(
   control: TransmitControl, capabilities: TransmitCapabilities, settings: TransmitSettings,
 ): number | null {
@@ -116,7 +127,7 @@ export function transmitLevelRatio(
   const capability = capabilities.levels[control]
   const value = settings.levels[control]
   if (!capability || value === undefined || capability.max <= capability.min) return null
-  return Math.min(1, Math.max(0, (value - capability.min) / (capability.max - capability.min)))
+  return shownLevelRatio(control, value, capability)
 }
 
 /** What a tap on a setting sends. */

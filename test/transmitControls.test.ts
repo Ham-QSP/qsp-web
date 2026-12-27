@@ -23,6 +23,7 @@ import {
   formatGain,
   isTransmitControlActive,
   type TransmitCapabilities,
+  transmitLevelRatio,
   transmitToggle,
 } from '../src/rig/transmitControls.ts'
 
@@ -120,4 +121,12 @@ describe('the end of a transmission, in words', () => {
     const message = endMessage(end)
     expect(message).toMatch(/^[A-Z].{5,70}[^.]$/)
   })
+})
+
+test('the badge of the power tells the same power as the rig, whatever its range', () => {
+  const capabilities = {...full, levels: {pwr: {...settable, min: 0.05}}}
+  const shown = (pwr: number) => transmitLevelRatio('pwr', capabilities, {levels: {pwr}, functions: {}})
+  expect(shown(0.1)).toBe(0.1)
+  expect(shown(0)).toBe(0)
+  expect(shown(1)).toBe(1)
 })
