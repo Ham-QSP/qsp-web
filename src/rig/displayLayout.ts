@@ -26,8 +26,8 @@ import {Align, type Config, Direction, Display, Edge, FlexDirection, Gutter, typ
 export const COMPACT_MAX_WIDTH = 600
 /** On a wide display, the badges of the receiver go by rows of this many, under the mode and the filter. */
 const RECEIVER_BADGES_PER_ROW = 6
-/** Under them, the badges of the transmit settings, under TX. */
-const TRANSMIT_BADGES_PER_ROW = 4
+/** Under them, the badges of the transmit settings go by rows of this many, beside TX. */
+const TRANSMIT_BADGES_PER_ROW = 2
 /** Between the badges of a row, and between the rows of a group. */
 const BADGE_ROW_GAP = 4
 
@@ -208,21 +208,29 @@ function buildDisplayLayout(
     gap: parameter.badgeGap,
   })
 
-  // Under them: TX, as wide as the mode, then the transmit settings
+  // Under them: TX, as wide as the mode and as high as two rows of badges, and the transmit settings beside it
   let transmitNode: Node | null = null
   let transmitNodes: Node[] = []
   if (content.showTransmit) {
+    const transmitRowNode = yogaEngine.Node.create(config)
+    transmitRowNode.setFlexDirection(FlexDirection.Row)
+    transmitRowNode.setGap(Gutter.Column, BADGE_ROW_GAP)
+    transmitRowNode.setMargin(Edge.Top, parameter.badgeGap)
+    modeContainerNode.insertChild(transmitRowNode, modeContainerNode.getChildCount())
+
     transmitNode = yogaEngine.Node.create(config)
     transmitNode.setWidth(parameter.modeWidth)
-    transmitNode.setHeight(parameter.modeHeight)
-    transmitNode.setMargin(Edge.Top, parameter.badgeGap)
-    modeContainerNode.insertChild(transmitNode, modeContainerNode.getChildCount())
-    transmitNodes = appendBadgeRows(yogaEngine, config, modeContainerNode, {
+    transmitNode.setHeight(parameter.receiverBadgeHeight * 2 + BADGE_ROW_GAP)
+    transmitRowNode.insertChild(transmitNode, 0)
+
+    const settingsNode = yogaEngine.Node.create(config)
+    transmitRowNode.insertChild(settingsNode, 1)
+    transmitNodes = appendBadgeRows(yogaEngine, config, settingsNode, {
       count: content.transmitCount,
       perRow: TRANSMIT_BADGES_PER_ROW,
       badgeWidth: parameter.transmitBadgeWidth,
       badgeHeight: parameter.receiverBadgeHeight,
-      gap: BADGE_ROW_GAP,
+      gap: 0,
     })
   }
 

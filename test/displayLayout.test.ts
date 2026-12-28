@@ -81,11 +81,13 @@ test('the layout changes at 600 px', () => {
 
 const everything = {receiverCount: 6, showFilter: true, showTransmit: true, transmitCount: 4}
 
-test('on a wide display TX is as wide as the mode under the receiver badges, and the settings go four by four under it', () => {
-  const {mode, receiver, tx, transmit} = rects(800, everything)
-  expect(tx).toEqual({left: mode.left, top: receiver[5].top + 22 + 8, width: 110, height: 26})
-  expect(transmit.map(({left, top}) => [left - mode.left, top - tx!.top])).toEqual([[0, 30], [57, 30], [114, 30], [171, 30]])
+test('on a wide display TX is as wide as the mode and two badges high, with the settings two by two beside it', () => {
+  const {mode, filter, receiver, tx, transmit} = rects(800, everything)
+  expect(tx).toEqual({left: mode.left, top: receiver[5].top + 22 + 8, width: 110, height: 48})
+  expect(transmit.map(({left, top}) => [left - mode.left, top - tx!.top])).toEqual([[114, 0], [171, 0], [114, 26], [171, 26]])
   expect(transmit[0]).toMatchObject({width: 53, height: 22})
+  expect(transmit[3].left + 53).toBe(filter.left + filter.width)
+  expect(transmit[3].top + 22).toBe(tx!.top + tx!.height)
 })
 
 test('without receiver badges TX goes right under the filter', () => {

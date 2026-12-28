@@ -621,8 +621,9 @@ describe('transmitting', () => {
 
     test('on a wide display it is the badge', async () => {
       await setUpTransmitter()
-      expect(presses([0, 0])).toBe(true)
-      expect(presses([0, -15])).toBe(false)
+      // 110 by 48 px
+      expect(([[0, -23], [0, 23], [-54, 0], [54, 0]] as [number, number][]).map(presses)).toEqual([true, true, true, true])
+      expect(([[0, -25], [0, 25], [-56, 0], [56, 0]] as [number, number][]).map(presses)).toEqual([false, false, false, false])
     })
   })
 
