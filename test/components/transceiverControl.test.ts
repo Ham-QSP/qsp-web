@@ -517,6 +517,29 @@ describe('transmitting', () => {
     }))
   })
 
+  test.each([[360, 72], [1200, 110]])('at %i px the band has the size and the text of the mode', async (width, badgeWidth) => {
+    layOut(width)
+    await setUpTransmitter()
+    const drawn = drawing.calls.slice(drawing.calls.map((call) => call.name).lastIndexOf('clearRect'))
+    const [mode, band] = ['LSB', '40m'].map((text) => {
+      const index = drawn.findIndex((call) => call.name === 'fillText' && call.args[0] === text)
+      const box = drawn.slice(0, index).findLast((call) => call.name === 'roundRect')
+      return {size: box?.args.slice(2, 4), font: drawn[index].font}
+    })
+    expect(mode.size).toEqual([badgeWidth, 26])
+    expect(mode.font).toMatch(/^bold 16px /)
+    expect(band).toEqual(mode)
+  })
+
+  test('a filled badge is as large as an outlined one, whose line goes half outside', async () => {
+    await setUpTransmitter()
+    const box = () => drawing.calls.slice(0, drawing.calls.findLastIndex((call) => call.name === 'fillText' && call.args[0] === 'TX'))
+      .findLast((call) => call.name === 'roundRect')!.args.slice(0, 4) as number[]
+    const [left, top, width, height] = box()
+    await onTheAir()
+    expect(box()).toEqual([left - 1, top - 1, width + 2, height + 2])
+  })
+
   test('on a phone the mode and the filter go beside the band, under the frequency', async () => {
     layOut(360)
     await setUpTransmitter()

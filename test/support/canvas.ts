@@ -23,6 +23,7 @@ export interface CanvasCall {
   fillStyle: unknown
   strokeStyle: unknown
   globalAlpha: number
+  font: unknown
 }
 
 /** A 2D context that draws nothing and notes each call, with the style it had then. */
@@ -36,7 +37,7 @@ export function recordingContext(): {context: CanvasRenderingContext2D, calls: C
       return (...args: unknown[]) => {
         if (name === 'save') saved.push({...target})
         if (name === 'restore') Object.assign(target, saved.pop())
-        calls.push({name, args, fillStyle: target.fillStyle, strokeStyle: target.strokeStyle, globalAlpha: target.globalAlpha as number})
+        calls.push({name, args, fillStyle: target.fillStyle, strokeStyle: target.strokeStyle, globalAlpha: target.globalAlpha as number, font: target.font})
         return name === 'measureText' ? {width: 100, actualBoundingBoxDescent: 40} : undefined
       }
     },

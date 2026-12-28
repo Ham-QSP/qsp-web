@@ -32,8 +32,6 @@ const TRANSMIT_BADGES_PER_ROW = 2
 const BADGE_ROW_GAP = 4
 /** On a narrow display, the columns of the two rows of badges: two for TX, six for the badges of the receiver. */
 const COMPACT_COLUMNS = 8
-/** The badge of the band, under the digits of the frequency. */
-export const BAND_BADGE_WIDTH = 64
 
 const layoutParameter: LayoutParameter = {
   rootMargin: 20,
@@ -302,10 +300,10 @@ function buildCompactLayout(
     gap: content.receiverCount > 0 ? BADGE_ROW_GAP : 0,
   })
 
-  // Out of the flow: they are drawn on the row of the band, whose height follows the digits
+  // Out of the flow: they are drawn on the row of the band, whose top follows the digits. The band is as wide as the mode
   const modeRowNode = yogaEngine.Node.create(config)
   modeRowNode.setPositionType(PositionType.Absolute)
-  modeRowNode.setPosition(Edge.Left, parameter.rootPadding + BAND_BADGE_WIDTH + parameter.badgeGap)
+  modeRowNode.setPosition(Edge.Left, parameter.rootPadding + parameter.modeWidth + parameter.badgeGap)
   modeRowNode.setFlexDirection(FlexDirection.Row)
   modeRowNode.setGap(Gutter.Column, parameter.badgeGap)
   rootNode.insertChild(modeRowNode, 1)

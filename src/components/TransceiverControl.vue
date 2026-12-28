@@ -22,7 +22,7 @@ import {usePreferencesStore} from '@/stores/preferences'
 import {useTransmitStore} from '@/stores/transmit'
 import tokens from '@ham-qsp/qsp-style/tokens.json'
 import {loadYoga, type Yoga} from 'yoga-layout/load'
-import {BAND_BADGE_WIDTH, freeLayout, layoutDisplay} from '@/rig/displayLayout'
+import {freeLayout, layoutDisplay} from '@/rig/displayLayout'
 import {absoluteRect, hitTest, type HitBox, type Rect, widened} from '@/rig/displayHitTest'
 import {
   barReach,
@@ -198,8 +198,7 @@ watch(spokenState, (state, before) => {
 })
 
 const displayFont = tokens.font.mono
-/** The badge of the band, under the digits of the frequency. */
-const BAND_BADGE_HEIGHT = 22
+/** Between the digits of the frequency and the badge of the band, under them. */
 const BAND_BADGE_GAP = 8
 
 let resizeObserver: ResizeObserver | null = null
@@ -267,27 +266,15 @@ function drawDisplay() {
       const besideBand = displayLayout.modeBesideBand
       const modeRect = absoluteRect(displayLayout.modeNode)
       if (besideBand) modeRect.top = bandTop
-      drawMode(context, modeRect)
+      drawMainBadge(context, modeRect, mode.value, true)
       // The lowest thing drawn: the display is as high as its content
       let contentBottom = Math.max(textBottom, modeRect.top + modeRect.height)
       hitBoxes = [{id: 'frequency', ...frequencyRect}, {id: 'mode', ...modeRect}]
       badges.mode = modeRect
       if (frequency.value !== '') {
         // Over the box of the frequency, which is taller than its digits: drawn after it, it is hit first
-        const bandRect = {
-          left: frequencyRect.left, top: bandTop, width: BAND_BADGE_WIDTH,
-          height: besideBand ? modeRect.height : BAND_BADGE_HEIGHT,
-        }
-        drawReceiverBadge(context, bandRect, {
-          text: bandBadgeText(band.value),
-          active: band.value !== null,
-          ratio: null,
-          dimmed: onTheAir.value,
-          color: props.highlightColor,
-          activeTextColor: props.highlightTextColor,
-          dimmedTextColor: props.primaryTextColor,
-          fontFamily: displayFont,
-        })
+        const bandRect = {left: frequencyRect.left, top: bandTop, width: modeRect.width, height: modeRect.height}
+        drawMainBadge(context, bandRect, bandBadgeText(band.value), band.value !== null)
         badges.band = bandRect
         hitBoxes.push({id: 'band', ...bandRect})
         contentBottom = Math.max(contentBottom, bandRect.top + bandRect.height)
@@ -408,24 +395,19 @@ function fitHeight(height: number) {
 // the last drawing would stay stretched
 watch(displayHeight, () => drawDisplay(), {flush: 'post'})
 
-/** The mode, dimmed while it cannot change, but for its text. */
-function drawMode(context: CanvasRenderingContext2D, modeLayout: Rect) {
-  const modeLeft = modeLayout.left
-  const modeTop = modeLayout.top
-
-  context.save()
-  if (onTheAir.value) context.globalAlpha = DIMMED_ALPHA
-  context.fillStyle = props.highlightColor
-  context.beginPath()
-  context.roundRect(modeLeft, modeTop, modeLayout.width, modeLayout.height, 5)
-  context.fill()
-  context.font = `bold 16px ${displayFont}`
-  context.textAlign = 'center'
-  context.textBaseline = 'middle'
-  context.fillStyle = onTheAir.value ? props.primaryTextColor : props.highlightTextColor
-  context.globalAlpha = 1
-  context.fillText(mode.value, modeLeft + modeLayout.width / 2, modeTop + modeLayout.height / 2)
-  context.restore()
+/** The mode, and the band which looks the same: dimmed while they cannot change, but for their text. */
+function drawMainBadge(context: CanvasRenderingContext2D, layout: Rect, text: string, active: boolean) {
+  drawReceiverBadge(context, layout, {
+    text,
+    active,
+    ratio: null,
+    dimmed: onTheAir.value,
+    color: props.highlightColor,
+    activeTextColor: props.highlightTextColor,
+    dimmedTextColor: props.primaryTextColor,
+    fontFamily: displayFont,
+    fontSize: 16,
+  })
 }
 
 function drawFilter(context: CanvasRenderingContext2D, layout: Rect) {

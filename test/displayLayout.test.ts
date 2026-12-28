@@ -74,7 +74,7 @@ test('on a narrow display the receiver badges have one row at the top, and the f
 test('on a narrow display the mode and the filter leave the room of the band, beside which they go', () => {
   const {mode, filter, frequency, modeBesideBand} = rects(360, {})
   expect(modeBesideBand).toBe(true)
-  expect(mode).toMatchObject({left: frequency.left + 64 + 8, width: 72, height: 26})
+  expect(mode).toMatchObject({left: frequency.left + 72 + 8, width: 72, height: 26})
   expect(filter).toMatchObject({left: mode.left + 72 + 8, width: 110, height: 26})
   expect(rects(800, {}).modeBesideBand).toBe(false)
 })

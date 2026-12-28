@@ -32,6 +32,8 @@ export interface ReceiverBadgeStyle {
   /** The text of a dimmed badge that is filled, then drawn at full strength so that it can still be read. */
   dimmedTextColor?: string
   fontFamily: string
+  /** In px; 12 by default. */
+  fontSize?: number
 }
 
 /** A badge of the display: filled when the control is on, outlined when it is off. */
@@ -39,7 +41,9 @@ export function drawReceiverBadge(context: CanvasRenderingContext2D, layout: Rec
   context.save()
   if (style.dimmed) context.globalAlpha = DIMMED_ALPHA
   context.beginPath()
-  context.roundRect(layout.left + 1, layout.top + 1, layout.width - 2, layout.height - 2, 4)
+  // The line of the outline is 2 px wide, half of it outside its path: both looks then have the same size
+  if (style.active) context.roundRect(layout.left, layout.top, layout.width, layout.height, 5)
+  else context.roundRect(layout.left + 1, layout.top + 1, layout.width - 2, layout.height - 2, 4)
   context.fillStyle = style.color
   context.strokeStyle = style.color
   context.lineWidth = 2
@@ -50,7 +54,7 @@ export function drawReceiverBadge(context: CanvasRenderingContext2D, layout: Rec
   const textColor = readable ?? (style.active ? style.activeTextColor : style.color)
   const showBar = style.active && style.ratio !== null
   context.fillStyle = textColor
-  context.font = `bold 12px ${style.fontFamily}`
+  context.font = `bold ${style.fontSize ?? 12}px ${style.fontFamily}`
   context.textAlign = 'center'
   context.textBaseline = 'middle'
   if (readable) context.globalAlpha = 1
