@@ -203,7 +203,7 @@ const BAND_BADGE_GAP = 8
 let resizeObserver: ResizeObserver | null = null
 let yoga: Yoga | null = null
 
-/** The badges a tap switches, and whose menu opens on a long press. */
+/** The badges a tap switches, and whose menu opens on a long press, but for the antenna tuner: see holdBadge. */
 type ControlPart = ReceiverControl | TransmitControl
 /** The badges that open a menu, and their rectangles as last drawn: a badge not shown has none. */
 type BadgePart = 'mode' | 'filter' | 'band' | ControlPart
@@ -325,13 +325,16 @@ function drawDisplay() {
         displayLayout.transmitNodes.forEach((node, index) => {
           const control = transmitControls.value[index]
           const rect = absoluteRect(node)
+          // The rig transmits for the tuner: red as TX, from the state of the agent only
+          const tuning = control === 'tun' && transmitStatus.value.activity === 'tune'
           drawReceiverBadge(context, rect, {
             text: control.toUpperCase(),
-            active: isTransmitControlActive(control, capabilities, shownTransmitSettings.value),
+            active: tuning || isTransmitControlActive(control, capabilities, shownTransmitSettings.value),
             ratio: transmitLevelRatio(control, capabilities, shownTransmitSettings.value),
-            dimmed: longPress.held.value === control,
-            color: props.warningColor,
+            dimmed: tuning ? shownTransmitBadge.value.dimmed : longPress.held.value === control,
+            color: tuning ? props.alertColor : props.warningColor,
             activeTextColor: props.backgroundColor,
+            dimmedTextColor: tuning ? props.primaryTextColor : undefined,
             fontFamily: displayFont,
           })
           badges[control] = rect
@@ -528,6 +531,12 @@ function onPointerMove(event: PointerEvent) {
   hovered.value = partAt(event)
 }
 
+function onPointerLeave(event: PointerEvent) {
+  hovered.value = null
+  // The release of a mouse outside the display is not told: the press must not become a long one
+  longPress.move(event)
+}
+
 function onPointerUp(event: PointerEvent) {
   if (drag !== null && event.pointerId === drag.pointerId) endDrag()
   longPress.up(event)
@@ -589,7 +598,13 @@ function onVisibilityChange() {
   if (document.visibilityState === 'hidden') interruptTransmit()
 }
 
-const longPress = useLongPress<ControlPart>(openBadgeMenu)
+const longPress = useLongPress<ControlPart>(openBadgeMenu, holdBadge)
+
+/** A long press on the antenna tuner starts a tuning when the rig can; on another badge it opens the menu. */
+function holdBadge(control: ControlPart) {
+  if (control !== 'tun' || transmitCapabilities.value?.tune !== true) openBadgeMenu(control)
+  else if (!onTheAir.value) transmitStore.tune()
+}
 
 function isReceiverControl(part: DisplayPart | null): part is ReceiverControl {
   return part !== null && (RECEIVER_CONTROLS as readonly string[]).includes(part)
@@ -868,7 +883,7 @@ watch([shownTransmitBadge, showTransmit, transmitControls, shownTransmitSettings
     @pointerup="onPointerUp"
     @pointercancel="onPointerCancel"
     @lostpointercapture="onLostPointerCapture"
-    @pointerleave="hovered = null"
+    @pointerleave="onPointerLeave"
     @click="onClick"
     @contextmenu.prevent
   />

@@ -1018,6 +1018,89 @@ describe('transmitting', () => {
       expect(menu()).not.toBeNull()
     })
 
+    describe('a long press on TUN', () => {
+      const hold = async (init: PointerEventInit = {}) => {
+        vi.useFakeTimers()
+        const at = on('TUN')
+        fire('pointerdown', at, {pointerType: 'touch', ...init})
+        await vi.advanceTimersByTimeAsync(600)
+        return at
+      }
+
+      test('starts a tuning, without a menu nor a switch', async () => {
+        await setUpTransmitter()
+        const at = await hold()
+        expect(asked).toEqual(['tune'])
+        fire('pointerup', at, {pointerType: 'touch'})
+        fire('click', at)
+        await nextTick()
+        expect(menu()).toBeNull()
+        expect(asked).toEqual(['tune'])
+        expect(commands()).toEqual([])
+      })
+
+      test.each([true, false])('does nothing on the air (own: %s)', async (own) => {
+        await setUpTransmitter()
+        await onTheAir(own)
+        await hold()
+        expect(asked).toEqual([])
+        expect(menu()).toBeNull()
+      })
+
+      test('opens the menu of a rig that cannot start a tuning', async () => {
+        await setUpTransmitter({...full, tune: false})
+        await hold()
+        expect(asked).toEqual([])
+        expect(menu()?.textContent).toContain('Antenna tuner')
+      })
+
+      test('a right click opens the menu, and does not transmit', async () => {
+        await setUpTransmitter()
+        await hold({pointerType: 'mouse', button: 2})
+        expect(asked).toEqual([])
+        expect(menu()?.textContent).toContain('Tune now')
+      })
+
+      test('does not tune once released, even when another finger came meanwhile', async () => {
+        await setUpTransmitter()
+        vi.useFakeTimers()
+        const at = on('TUN')
+        fire('pointerdown', at, {pointerType: 'touch', pointerId: 1})
+        fire('pointerdown', on('CMP'), {pointerType: 'touch', pointerId: 2})
+        fire('pointerup', at, {pointerType: 'touch', pointerId: 1})
+        fire('pointerup', on('CMP'), {pointerType: 'touch', pointerId: 2})
+        await vi.advanceTimersByTimeAsync(600)
+        expect(asked).toEqual([])
+      })
+
+      test('does not tune when the mouse left the display at once: its release is not told', async () => {
+        await setUpTransmitter()
+        vi.useFakeTimers()
+        const at = on('TUN')
+        fire('pointerdown', at)
+        fire('pointerleave', {x: at.x, y: at.y + 300})
+        await vi.advanceTimersByTimeAsync(600)
+        expect(asked).toEqual([])
+      })
+    })
+
+    test('TUN is red while the rig tunes, even still held, and dimmed when another client tunes', async () => {
+      await setUpTransmitter()
+      vi.useFakeTimers()
+      fire('pointerdown', on('TUN'), {pointerType: 'touch'})
+      await vi.advanceTimersByTimeAsync(600)
+      expect(look('TUN')).toMatchObject({filled: false, color: AMBER})
+      await air({activity: 'tune', own: true, since: Date.now()})
+      expect(look('TUN')).toEqual({filled: true, color: RED, alpha: 1})
+      await air({activity: 'tune', own: false, since: Date.now()})
+      expect(look('TUN')).toEqual({filled: true, color: RED, alpha: 0.6})
+      await onTheAir()
+      expect(look('TUN').color).toBe(AMBER)
+      fire('pointerup', on('TUN'), {pointerType: 'touch'})
+      await air({})
+      expect(look('TUN')).toEqual({filled: false, color: AMBER, alpha: 1})
+    })
+
     test('a rig that cannot start a tuning has no "Tune now"', async () => {
       await setUpTransmitter({...full, tune: false})
       await openMenu('TUN')

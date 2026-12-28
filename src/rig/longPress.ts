@@ -16,8 +16,8 @@
  */
 
 /**
- * The press on a badge of the display that has a menu: a tap does what the badge does, a long press or a right click
- * opens its menu.
+ * The press on a badge of the display that has a menu: a tap does what the badge does, a right click opens its menu, and
+ * so does a long press unless the display gives it another action.
  */
 
 import {onBeforeUnmount, type ShallowRef, shallowRef} from 'vue'
@@ -34,14 +34,14 @@ interface Press<Badge> {
   x: number
   y: number
   timer: ReturnType<typeof setTimeout> | null
-  /** The menu opened: the click that follows the release is not a tap. */
+  /** The long press or the right click did its action: the click that follows the release is not a tap. */
   fired: boolean
   /** The press moved away: neither a tap nor a long press. */
   cancelled: boolean
 }
 
 export interface LongPress<Badge> {
-  /** The badge held long enough to open its menu, drawn lighter as feedback. */
+  /** The badge held long enough for a long press, drawn lighter as feedback. */
   held: Readonly<ShallowRef<Badge | null>>
   down(event: PointerEvent, badge: Badge): void
   move(event: PointerEvent): void
@@ -52,7 +52,9 @@ export interface LongPress<Badge> {
 }
 
 /** To call in the setup of the component that draws the badges, which gives it the events of their pointers. */
-export function useLongPress<Badge extends string>(openMenu: (badge: Badge) => void): LongPress<Badge> {
+export function useLongPress<Badge extends string>(
+  openMenu: (badge: Badge) => void, onHold: (badge: Badge) => void = openMenu,
+): LongPress<Badge> {
   let press: Press<Badge> | null = null
   const held: ShallowRef<Badge | null> = shallowRef(null)
   /**
@@ -70,6 +72,8 @@ export function useLongPress<Badge extends string>(openMenu: (badge: Badge) => v
   function down(event: PointerEvent, badge: Badge) {
     const rightClick = event.pointerType === 'mouse' && event.button === 2
     if (event.pointerType === 'mouse' && event.button !== 0 && !rightClick) return
+    // Another finger takes the place of the first press, whose release would no longer stop it
+    stopTimer()
     holdContextMenuUntil = Infinity
     const started: Press<Badge> = {
       badge, pointerId: event.pointerId, x: event.clientX, y: event.clientY, timer: null, fired: rightClick, cancelled: false,
@@ -84,7 +88,7 @@ export function useLongPress<Badge extends string>(openMenu: (badge: Badge) => v
       started.fired = true
       held.value = badge
       navigator.vibrate?.(15)
-      openMenu(badge)
+      onHold(badge)
     }, LONG_PRESS_DELAY)
   }
 
