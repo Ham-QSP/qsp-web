@@ -43,6 +43,7 @@ import ReceiverControlMenu from '@/components/rig/ReceiverControlMenu.vue'
 import TransmitControlMenu from '@/components/rig/TransmitControlMenu.vue'
 import {DIMMED_ALPHA, drawReceiverBadge} from '@/rig/receiverBadge'
 import {useLongPress} from '@/rig/longPress'
+import {usePttKey} from '@/rig/pttKey'
 import {nextBadgeChange, transmitBadge} from '@/rig/transmitBadge'
 import {
   availableTransmitControls,
@@ -91,6 +92,8 @@ const props = withDefaults(defineProps<{
   warningColor?: string
   /** The axes of a drag on the frequency: one locked by the first move, or both at once. */
   dragAxisMode?: DragAxisMode
+  /** Something covers the display: the space bar does not transmit. */
+  covered?: boolean
 }>(), {
   backgroundColor: tokens.color.background,
   primaryTextColor: tokens.color.text,
@@ -576,6 +579,7 @@ function pressTransmit(event: PointerEvent) {
   event.preventDefault()
   // The release then comes here wherever the pointer is
   canvas.value!.setPointerCapture(event.pointerId)
+  pttKey.forget()
   transmitPointer = event.pointerId
   pressedTransmit = true
   transmitStore.press()
@@ -594,8 +598,30 @@ function interruptTransmit() {
   transmitStore.cancel()
 }
 
+/** The space bar does as the TX badge. The last of the two pressed is the one whose release counts. */
+const pttKey = usePttKey({
+  enabled: () => !props.covered && (canTransmit.value || transmitStatus.value.own),
+  press: () => {
+    // As for the badge, a drag on the frequency lets it stop only
+    if (drag !== null) {
+      transmitStore.stop()
+      return false
+    }
+    transmitPointer = null
+    transmitStore.press()
+    return true
+  },
+  release: () => transmitStore.release(),
+  interrupt: () => transmitStore.cancel(),
+})
+
+function onWindowBlur() {
+  interruptTransmit()
+  pttKey.interrupt()
+}
+
 function onVisibilityChange() {
-  if (document.visibilityState === 'hidden') interruptTransmit()
+  if (document.visibilityState === 'hidden') onWindowBlur()
 }
 
 const longPress = useLongPress<ControlPart>(openBadgeMenu, holdBadge)
@@ -851,14 +877,14 @@ onMounted(async () => {
   drawDisplay()
 })
 
-window.addEventListener('blur', interruptTransmit)
+window.addEventListener('blur', onWindowBlur)
 document.addEventListener('visibilitychange', onVisibilityChange)
 
 onBeforeUnmount(() => {
   resizeObserver?.disconnect()
   endDrag()
   clearTimeout(badgeTimer)
-  window.removeEventListener('blur', interruptTransmit)
+  window.removeEventListener('blur', onWindowBlur)
   document.removeEventListener('visibilitychange', onVisibilityChange)
   // Even a transmission that was only latched: nobody would see it any more
   transmitPointer = null

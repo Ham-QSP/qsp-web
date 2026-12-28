@@ -17,11 +17,12 @@
 
 import {beforeEach, expect, test, vi} from 'vitest'
 import {defineComponent, h} from 'vue'
-import {flushPromises, mount} from '@vue/test-utils'
+import {flushPromises, mount, type VueWrapper} from '@vue/test-utils'
 import {createMemoryHistory, createRouter, RouterView} from 'vue-router'
 import {createVuetify} from 'vuetify'
 import {RigTransmitEnd, RigTransmitState} from '@ham-qsp/proto-files'
 import RigPage from '@/pages/rig.vue'
+import TransceiverControl from '@/components/TransceiverControl.vue'
 import {ConnectionState} from '@/components/agent/Signaling'
 import {useAgentConnectionStore} from '@/stores/AgentConnection'
 import {useAgentControlStore} from '@/stores/agentControl'
@@ -35,6 +36,7 @@ const BUSY = 'The radio is busy'
 let control: ReturnType<typeof useAgentControlStore>
 let transmit: ReturnType<typeof useTransmitStore>
 let router: ReturnType<typeof createRouter>
+let page: VueWrapper
 
 beforeEach(async () => {
   for (const name of ['log', 'debug', 'warn'] as const) vi.spyOn(console, name).mockImplementation(() => {})
@@ -54,7 +56,7 @@ beforeEach(async () => {
     ],
   })
   await router.push('/rig')
-  mount(defineComponent({render: () => h(RouterView)}), {
+  page = mount(defineComponent({render: () => h(RouterView)}), {
     attachTo: document.body, global: {plugins: [pinia, createVuetify(), router]},
   })
   await flushPromises()
@@ -129,11 +131,15 @@ test('an overlay that comes over the display stops at once: TX is out of reach',
   control.transceiverCapabilities = {rxFrequencyRanges: [], filters: [], receiver: {levels: {}, functions: {}, preampDb: [], attenuatorDb: []}, transmit: null} as never
   await flushPromises()
   expect(document.body.querySelector('.connection-card')).toBeNull()
+  const display = page.findComponent(TransceiverControl)
+  expect(display.props('covered')).toBe(false)
   const stop = vi.spyOn(transmit, 'stopNow').mockImplementation(() => {})
   control.subsystems.statuses = {transceiver: null, audio: {state: 'error', errorMessage: 'No device'}} as never
   await flushPromises()
   expect(document.body.querySelector('.connection-card')).not.toBeNull()
   expect(stop).toHaveBeenCalledTimes(1)
+  // The space bar does not transmit either
+  expect(display.props('covered')).toBe(true)
 })
 
 test('leaving the page stops at once, without waiting for the next page', async () => {

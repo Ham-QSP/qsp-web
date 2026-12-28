@@ -695,6 +695,146 @@ describe('transmitting', () => {
     expect(asked).toEqual(['press'])
   })
 
+  describe('the space bar', () => {
+    const key = (type: 'keydown' | 'keyup', init: KeyboardEventInit = {}, target: EventTarget = document.body) => {
+      const event = new KeyboardEvent(type, {code: 'Space', key: ' ', bubbles: true, cancelable: true, ...init})
+      target.dispatchEvent(event)
+      return event
+    }
+
+    test('does as the TX badge: a press, then a release, without repeating', async () => {
+      await setUpTransmitter()
+      expect(key('keydown').defaultPrevented).toBe(true)
+      expect(key('keydown', {repeat: true}).defaultPrevented).toBe(true)
+      expect(asked).toEqual(['press'])
+      expect(key('keyup').defaultPrevented).toBe(true)
+      expect(asked).toEqual(['press', 'release'])
+      key('keyup')
+      expect(asked).toEqual(['press', 'release'])
+    })
+
+    test('a key held since before starts nothing', async () => {
+      await setUpTransmitter()
+      key('keydown', {repeat: true})
+      key('keyup')
+      expect(asked).toEqual([])
+    })
+
+    test.each(['ctrlKey', 'altKey', 'metaKey', 'shiftKey'] as const)('with %s it is left to the browser', async (modifier) => {
+      await setUpTransmitter()
+      expect(key('keydown', {[modifier]: true}).defaultPrevented).toBe(false)
+      expect(asked).toEqual([])
+    })
+
+    test('it is released even with a modifier pressed meanwhile', async () => {
+      await setUpTransmitter()
+      key('keydown')
+      key('keyup', {shiftKey: true})
+      expect(asked).toEqual(['press', 'release'])
+    })
+
+    test('Command pressed during a hold interrupts it: a Mac then no longer tells the release', async () => {
+      await setUpTransmitter()
+      key('keydown', {code: 'MetaLeft', key: 'Meta', metaKey: true})
+      expect(asked).toEqual([])
+      key('keydown')
+      key('keydown', {code: 'MetaLeft', key: 'Meta', metaKey: true})
+      expect(asked).toEqual(['press', 'cancel'])
+    })
+
+    test.each([
+      ['a window that loses the focus', () => window.dispatchEvent(new Event('blur'))],
+      ['a hidden page', () => {
+        vi.spyOn(document, 'visibilityState', 'get').mockReturnValue('hidden')
+        document.dispatchEvent(new Event('visibilitychange'))
+      }],
+    ])('%s during a hold interrupts it', async (_, interrupt) => {
+      await setUpTransmitter()
+      key('keydown')
+      interrupt()
+      key('keydown', {repeat: true})
+      key('keyup')
+      expect(asked).toEqual(['press', 'cancel'])
+    })
+
+    test('it transmits wherever the focus is, without pressing the focused button', async () => {
+      await setUpTransmitter()
+      const focused = document.body.appendChild(document.createElement('button'))
+      const seen = vi.fn()
+      focused.addEventListener('keydown', seen)
+      expect(key('keydown', {}, focused).defaultPrevented).toBe(true)
+      expect(key('keyup', {}, focused).defaultPrevented).toBe(true)
+      expect(seen).not.toHaveBeenCalled()
+      expect(asked).toEqual(['press', 'release'])
+      focused.remove()
+    })
+
+    test.each([['input', 'text', false], ['textarea', undefined, false], ['input', 'checkbox', true]])(
+      'in a field (%s %s) it transmits: %s', async (tag, type, transmits) => {
+        await setUpTransmitter()
+        const field = document.body.appendChild(document.createElement(tag))
+        if (type) field.setAttribute('type', type)
+        expect(key('keydown', {}, field).defaultPrevented).toBe(transmits)
+        expect(asked).toEqual(transmits ? ['press'] : [])
+        field.remove()
+      })
+
+    test('a simple member keeps the space bar of the browser', async () => {
+      await setUpTransmitter({...full, allowed: false})
+      await onTheAir(false)
+      expect(key('keydown').defaultPrevented).toBe(false)
+      expect(asked).toEqual([])
+    })
+
+    test('it does nothing when the display is covered, but its release still counts', async () => {
+      const wrapper = await setUpTransmitter()
+      key('keydown')
+      await wrapper.setProps({covered: true})
+      key('keyup')
+      expect(asked).toEqual(['press', 'release'])
+      expect(key('keydown').defaultPrevented).toBe(false)
+      expect(asked).toEqual(['press', 'release'])
+    })
+
+    test('during a drag on the frequency it starts nothing', async () => {
+      await setUpTransmitter()
+      fire('pointerdown', on('7.100.000'))
+      key('keydown')
+      key('keyup')
+      expect(asked).toEqual([])
+      fire('pointerup', on('7.100.000'))
+    })
+
+    test('the badge pressed during a hold takes over: the release of the key does nothing', async () => {
+      await setUpTransmitter()
+      key('keydown')
+      fire('pointerdown', on('TX'))
+      key('keyup')
+      expect(asked).toEqual(['press', 'press'])
+      fire('pointerup', on('TX'))
+      expect(asked).toEqual(['press', 'press', 'release'])
+    })
+
+    test('pressed while the badge is held, it takes over', async () => {
+      await setUpTransmitter()
+      fire('pointerdown', on('TX'))
+      key('keydown')
+      fire('pointerup', on('TX'))
+      expect(asked).toEqual(['press', 'press'])
+      key('keyup')
+      expect(asked).toEqual(['press', 'press', 'release'])
+    })
+
+    test('it does nothing once the display is left', async () => {
+      const wrapper = await setUpTransmitter()
+      key('keydown')
+      wrapper.unmount()
+      key('keyup')
+      expect(key('keydown').defaultPrevented).toBe(false)
+      expect(asked).toEqual(['press', 'stopNow'])
+    })
+  })
+
   test('leaving the display stops at once', async () => {
     const wrapper = await setUpTransmitter()
     fire('pointerdown', on('TX'))

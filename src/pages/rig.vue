@@ -17,7 +17,7 @@
 
 <template>
   <div class="rig">
-    <TransceiverControl />
+    <TransceiverControl :covered="overlay !== null" />
     <v-alert
       v-if="notice"
       :key="notice.id"
