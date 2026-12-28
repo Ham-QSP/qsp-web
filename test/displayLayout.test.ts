@@ -43,21 +43,22 @@ function rects(width: number, shown: Partial<DisplayContent>, height = 300) {
   return found
 }
 
-test('on a wide display the filter goes under the mode', () => {
+test('on a wide display the filter goes beside the mode', () => {
   const {mode, filter, frequency, inset} = rects(800, {receiverCount: 0, showFilter: true})
   expect(mode).toMatchObject({width: 110, height: 26})
-  expect(filter).toEqual({left: mode.left, top: mode.top + 26 + 8, width: 110, height: 26})
+  expect(filter).toEqual({left: mode.left + 110 + 4, top: mode.top, width: 110, height: 26})
   expect(frequency.left).toBeLessThan(mode.left)
   expect(inset).toBe(40)
 })
 
-test('the receiver badges go by rows of three under the filter', () => {
-  const {filter, receiver} = rects(800, {receiverCount: 6, showFilter: true})
-  expect(receiver).toHaveLength(6)
-  expect(receiver[0]).toEqual({left: filter.left, top: filter.top + 26 + 8, width: 34, height: 22})
-  expect(receiver.slice(0, 3).map((badge) => badge.left - filter.left)).toEqual([0, 38, 76])
-  expect(receiver.slice(0, 3).map((badge) => badge.top)).toEqual(Array(3).fill(receiver[0].top))
-  expect(receiver[3]).toMatchObject({left: receiver[0].left, top: receiver[0].top + 26})
+test('the receiver badges go by rows of six under the mode and the filter, as wide as both', () => {
+  const {mode, filter, receiver} = rects(800, {receiverCount: 7, showFilter: true})
+  expect(receiver).toHaveLength(7)
+  expect(receiver[0]).toEqual({left: mode.left, top: mode.top + 26 + 8, width: 34, height: 22})
+  expect(receiver.slice(0, 6).map((badge) => badge.left - mode.left)).toEqual([0, 38, 76, 114, 152, 190])
+  expect(receiver.slice(0, 6).map((badge) => badge.top)).toEqual(Array(6).fill(receiver[0].top))
+  expect(receiver[5].left + 34).toBe(filter.left + filter.width)
+  expect(receiver[6]).toMatchObject({left: receiver[0].left, top: receiver[0].top + 26})
 })
 
 test('on a narrow display the frequency takes the whole width under the badges', () => {
@@ -80,10 +81,10 @@ test('the layout changes at 600 px', () => {
 
 const everything = {receiverCount: 6, showFilter: true, showTransmit: true, transmitCount: 4}
 
-test('on a wide display TX is as wide as the mode under the receiver badges, and the settings go two by two under it', () => {
+test('on a wide display TX is as wide as the mode under the receiver badges, and the settings go four by four under it', () => {
   const {mode, receiver, tx, transmit} = rects(800, everything)
   expect(tx).toEqual({left: mode.left, top: receiver[5].top + 22 + 8, width: 110, height: 26})
-  expect(transmit.map(({left, top}) => [left - mode.left, top - tx!.top])).toEqual([[0, 30], [57, 30], [0, 56], [57, 56]])
+  expect(transmit.map(({left, top}) => [left - mode.left, top - tx!.top])).toEqual([[0, 30], [57, 30], [114, 30], [171, 30]])
   expect(transmit[0]).toMatchObject({width: 53, height: 22})
 })
 

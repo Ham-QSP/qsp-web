@@ -24,10 +24,11 @@ import {Align, type Config, Direction, Display, Edge, FlexDirection, Gutter, typ
  * takes the whole width.
  */
 export const COMPACT_MAX_WIDTH = 600
-/** On a wide display, the badges of the receiver go by rows of this many, under the filter. */
-const RECEIVER_BADGES_PER_ROW = 3
+/** On a wide display, the badges of the receiver go by rows of this many, under the mode and the filter. */
+const RECEIVER_BADGES_PER_ROW = 6
 /** Under them, the badges of the transmit settings, under TX. */
-const TRANSMIT_BADGES_PER_ROW = 2
+const TRANSMIT_BADGES_PER_ROW = 4
+/** Between the badges of a row, and between the rows of a group. */
 const BADGE_ROW_GAP = 4
 
 const layoutParameter: LayoutParameter = {
@@ -38,7 +39,7 @@ const layoutParameter: LayoutParameter = {
   frequencyHeight: 50,
   frequencyFlexGrow: 1,
   frequencyAspectRatio: 2,
-  modeContainerWidth: 130,
+  modeContainerWidth: 244,
   modeContainerMinHeight: 50,
   modeContainerPadding: 10,
   modeWidth: 110,
@@ -127,8 +128,6 @@ interface BadgeGrid {
   perRow: number
   badgeWidth: number
   badgeHeight: number
-  /** The width a full row takes. */
-  width: number
   /** The gap above the first row. */
   gap: number
 }
@@ -145,7 +144,7 @@ function appendBadgeRows(yogaEngine: Yoga, config: Config, column: Node, grid: B
       const node = yogaEngine.Node.create(config)
       node.setWidth(grid.badgeWidth)
       node.setHeight(grid.badgeHeight)
-      if (index > first) node.setMargin(Edge.Left, (grid.width - grid.badgeWidth * grid.perRow) / (grid.perRow - 1))
+      if (index > first) node.setMargin(Edge.Left, BADGE_ROW_GAP)
       rowNode.insertChild(node, index - first)
       nodes.push(node)
     }
@@ -188,22 +187,24 @@ function buildDisplayLayout(
   const modeNode = yogaEngine.Node.create(config)
   modeNode.setWidth(parameter.modeWidth)
   modeNode.setHeight(parameter.modeHeight)
-  modeContainerNode.insertChild(modeNode, 0)
+  const modeRowNode = yogaEngine.Node.create(config)
+  modeRowNode.setFlexDirection(FlexDirection.Row)
+  modeRowNode.setGap(Gutter.Column, BADGE_ROW_GAP)
+  modeContainerNode.insertChild(modeRowNode, 0)
+  modeRowNode.insertChild(modeNode, 0)
 
-  // Under the mode: the width of the receive filter
+  // Beside the mode: the width of the receive filter
   const filterNode = yogaEngine.Node.create(config)
   filterNode.setWidth(parameter.modeWidth)
   filterNode.setHeight(parameter.modeHeight)
-  filterNode.setMargin(Edge.Top, parameter.badgeGap)
-  modeContainerNode.insertChild(filterNode, 1)
+  modeRowNode.insertChild(filterNode, 1)
 
-  // Under the filter: the badges of the receiver
+  // Under them: the badges of the receiver
   const receiverNodes = appendBadgeRows(yogaEngine, config, modeContainerNode, {
     count: content.receiverCount,
     perRow: RECEIVER_BADGES_PER_ROW,
     badgeWidth: parameter.receiverBadgeWidth,
     badgeHeight: parameter.receiverBadgeHeight,
-    width: parameter.modeWidth,
     gap: parameter.badgeGap,
   })
 
@@ -221,7 +222,6 @@ function buildDisplayLayout(
       perRow: TRANSMIT_BADGES_PER_ROW,
       badgeWidth: parameter.transmitBadgeWidth,
       badgeHeight: parameter.receiverBadgeHeight,
-      width: parameter.modeWidth,
       gap: BADGE_ROW_GAP,
     })
   }
