@@ -466,6 +466,23 @@ describe('transmitting', () => {
     expect(look('TUN')).toMatchObject({filled: true, color: AMBER})
   })
 
+  test('PWR shows the power in segments, and follows it', async () => {
+    await setUpTransmitter()
+    /** Those lit, drawn right after the text. */
+    const lit = () => {
+      const calls = drawing.calls.slice(drawing.calls.findLastIndex((call) => call.name === 'fillText' && call.args[0] === 'PWR') + 1)
+      const segments = calls.slice(0, calls.findIndex((call) => call.name !== 'fillRect'))
+      return segments.filter((call) => call.fillStyle === AMBER && call.globalAlpha === 1).length
+    }
+    expect(lit()).toBe(0)
+    store.transmitSettings.levels.pwr = 0.3
+    await nextTick()
+    expect(lit()).toBe(3)
+    store.transmitSettings.levels.pwr = 1
+    await nextTick()
+    expect(lit()).toBe(10)
+  })
+
   test('the red comes from the agent only: outlined after the press, filled once confirmed', async () => {
     await setUpTransmitter()
     fire('pointerdown', on('TX'))

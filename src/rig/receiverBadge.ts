@@ -25,6 +25,8 @@ export interface ReceiverBadgeStyle {
   active: boolean
   /** The level from 0 to 1, shown as a bar under the text while the control is on; null for none. */
   ratio: number | null
+  /** The level shows in segments instead, on or off, which turn to this color over the half. */
+  segments?: {hotColor: string}
   /** Shown lighter: pressed long enough to open its menu, or without effect for now. */
   dimmed: boolean
   color: string
@@ -35,6 +37,9 @@ export interface ReceiverBadgeStyle {
   /** In px; 12 by default. */
   fontSize?: number
 }
+
+/** From this width, in CSS pixels, a badge has room for more segments. */
+const WIDE_BADGE = 50
 
 /** A badge of the display: filled when the control is on, outlined when it is off. */
 export function drawReceiverBadge(context: CanvasRenderingContext2D, layout: Rect, style: ReceiverBadgeStyle) {
@@ -52,13 +57,16 @@ export function drawReceiverBadge(context: CanvasRenderingContext2D, layout: Rec
 
   const readable = style.dimmed && style.active ? style.dimmedTextColor : undefined
   const textColor = readable ?? (style.active ? style.activeTextColor : style.color)
-  const showBar = style.active && style.ratio !== null
+  const segmented = style.segments !== undefined && style.ratio !== null
+  const showBar = !segmented && style.active && style.ratio !== null
+  const wide = layout.width >= WIDE_BADGE
   context.fillStyle = textColor
-  context.font = `bold ${style.fontSize ?? 12}px ${style.fontFamily}`
+  context.font = `bold ${style.fontSize ?? (segmented && wide ? 11 : 12)}px ${style.fontFamily}`
   context.textAlign = 'center'
   context.textBaseline = 'middle'
   if (readable) context.globalAlpha = 1
-  context.fillText(style.text, layout.left + layout.width / 2, layout.top + layout.height / 2 - (showBar ? 2 : 0))
+  const raised = segmented ? 3 : showBar ? 2 : 0
+  context.fillText(style.text, layout.left + layout.width / 2, layout.top + layout.height / 2 - raised)
 
   if (showBar && style.ratio !== null) {
     const inset = 5
@@ -68,5 +76,39 @@ export function drawReceiverBadge(context: CanvasRenderingContext2D, layout: Rec
     context.globalAlpha = style.dimmed ? DIMMED_ALPHA : 1
     context.fillRect(layout.left + inset, layout.top + layout.height - 6, length, 2)
   }
+  if (style.segments && style.ratio !== null) {
+    drawSegments(context, layout, {
+      ratio: style.ratio, count: wide ? 10 : 7, color: textColor, hotColor: style.segments.hotColor,
+      alpha: style.dimmed ? DIMMED_ALPHA : 1,
+    })
+  }
   context.restore()
+}
+
+interface Segments {
+  ratio: number
+  count: number
+  color: string
+  hotColor: string
+  alpha: number
+}
+
+/** The level as on a signal meter. Any level above 0 lights a segment. */
+function drawSegments(context: CanvasRenderingContext2D, layout: Rect, {ratio, count, color, hotColor, alpha}: Segments) {
+  const inset = 5
+  const gap = 1
+  const width = (layout.width - inset * 2 - gap * (count - 1)) / count
+  const lit = ratio > 0 ? Math.max(1, Math.round(ratio * count)) : 0
+  for (let index = 0; index < count; index++) {
+    const segment = [layout.left + inset + index * (width + gap), layout.top + layout.height - 7, width, 4] as const
+    context.fillStyle = color
+    context.globalAlpha = alpha * (index < lit ? 1 : 0.22)
+    context.fillRect(...segment)
+    // The hot color goes over the other, stronger and stronger from the half
+    const heat = ((index + 0.5) / count - 0.5) * 2
+    if (index >= lit || heat <= 0) continue
+    context.fillStyle = hotColor
+    context.globalAlpha = alpha * heat
+    context.fillRect(...segment)
+  }
 }

@@ -60,6 +60,65 @@ test.each([
   expect(badge(patch).named('fillRect')).toHaveLength(0)
 })
 
+describe('the level in segments', () => {
+  const power = (ratio: number | null, width = 53, patch: Partial<ReceiverBadgeStyle> = {}) => {
+    const {context, calls} = recordingContext()
+    drawReceiverBadge(context, {...layout, width}, {
+      ...style, text: 'PWR', active: false, color: 'amber', segments: {hotColor: 'red'}, ratio, ...patch,
+    })
+    const drawn = calls.filter((call) => call.name === 'fillRect')
+    const amber = drawn.filter((call) => call.fillStyle === 'amber')
+    return {
+      text: calls.find((call) => call.name === 'fillText')!,
+      amber,
+      lit: amber.filter((call) => call.globalAlpha === 1).length,
+      red: drawn.filter((call) => call.fillStyle === 'red'),
+    }
+  }
+
+  test.each([[0, 0], [0.01, 1], [0.1, 1], [0.5, 5], [0.94, 9], [1, 10]])('at %d, %i of 10 are lit', (ratio, lit) => {
+    const drawn = power(ratio)
+    expect(drawn.amber).toHaveLength(10)
+    expect(drawn.lit).toBe(lit)
+  })
+
+  test('a narrow badge has 7', () => {
+    expect(power(1, 39).amber).toHaveLength(7)
+    expect(power(0.5, 39).lit).toBe(4)
+  })
+
+  test.each([31, 39, 53])('at %i px they stay between the sides, 4 px high under the text', (width) => {
+    const {amber, text} = power(1, width)
+    const boxes = amber.map((call) => call.args as number[])
+    expect(boxes[0][0]).toBe(layout.left + 5)
+    const [left, , last] = boxes.at(-1)!
+    expect(left + last).toBeCloseTo(layout.left + width - 5)
+    boxes.slice(1).forEach(([start], index) => expect(start - boxes[index][0] - boxes[index][2]).toBeCloseTo(1))
+    for (const [, top, , height] of boxes) expect([top, height]).toEqual([layout.top + 22 - 7, 4])
+    expect(text.args[2]).toBe(layout.top + 11 - 3)
+  })
+
+  test('they turn red over the half only, more and more', () => {
+    expect(power(0.5).red).toEqual([])
+    const alphas = power(1).red.map((call) => call.globalAlpha)
+    expect(alphas).toHaveLength(5)
+    expect(alphas).toEqual([...alphas].sort())
+    expect(alphas.at(-1)).toBeCloseTo(0.9)
+  })
+
+  test('an unknown level shows the name alone, in the middle', () => {
+    const {amber, text} = power(null)
+    expect(amber).toEqual([])
+    expect(text.args[2]).toBe(layout.top + 11)
+  })
+
+  test('they are lighter in a dimmed badge', () => {
+    const {amber, red} = power(1, 53, {dimmed: true})
+    expect(amber.map((call) => call.globalAlpha)).toEqual(Array(10).fill(0.6))
+    expect(red.at(-1)!.globalAlpha).toBeCloseTo(0.9 * 0.6)
+  })
+})
+
 test('a dimmed badge is lighter', () => {
   const drawn = badge({dimmed: true, ratio: 1})
   expect(drawn.text.globalAlpha).toBe(0.6)

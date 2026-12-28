@@ -324,6 +324,7 @@ function drawDisplay() {
             text: control.toUpperCase(),
             active: tuning || isTransmitControlActive(control, capabilities, shownTransmitSettings.value),
             ratio: transmitLevelRatio(control, capabilities, shownTransmitSettings.value),
+            segments: control === 'pwr' ? {hotColor: props.alertColor} : undefined,
             dimmed: tuning ? shownTransmitBadge.value.dimmed : longPress.held.value === control,
             color: tuning ? props.alertColor : props.warningColor,
             activeTextColor: props.backgroundColor,
