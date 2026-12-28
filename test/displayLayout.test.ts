@@ -27,7 +27,7 @@ beforeAll(async () => {
 })
 
 function rects(width: number, shown: Partial<DisplayContent>, height = 300) {
-  const content = {receiverCount: 0, showFilter: true, showTransmit: false, transmitCount: 0, ...shown}
+  const content = {receiverCount: 0, showTransmit: false, transmitCount: 0, ...shown}
   const layout = layoutDisplay(yoga, width, height, content)
   const found = {
     root: absoluteRect(layout.rootNode),
@@ -38,13 +38,14 @@ function rects(width: number, shown: Partial<DisplayContent>, height = 300) {
     tx: layout.transmitNode && absoluteRect(layout.transmitNode),
     transmit: layout.transmitNodes.map(absoluteRect),
     inset: layout.inset,
+    modeBesideBand: layout.modeBesideBand,
   }
   freeLayout(layout)
   return found
 }
 
 test('on a wide display the filter goes beside the mode', () => {
-  const {mode, filter, frequency, inset} = rects(800, {receiverCount: 0, showFilter: true})
+  const {mode, filter, frequency, inset} = rects(800, {receiverCount: 0})
   expect(mode).toMatchObject({width: 110, height: 26})
   expect(filter).toEqual({left: mode.left + 110 + 4, top: mode.top, width: 110, height: 26})
   expect(frequency.left).toBeLessThan(mode.left)
@@ -52,7 +53,7 @@ test('on a wide display the filter goes beside the mode', () => {
 })
 
 test('the receiver badges go by rows of six under the mode and the filter, as wide as both', () => {
-  const {mode, filter, receiver} = rects(800, {receiverCount: 7, showFilter: true})
+  const {mode, filter, receiver} = rects(800, {receiverCount: 7})
   expect(receiver).toHaveLength(7)
   expect(receiver[0]).toEqual({left: mode.left, top: mode.top + 26 + 8, width: 34, height: 22})
   expect(receiver.slice(0, 6).map((badge) => badge.left - mode.left)).toEqual([0, 38, 76, 114, 152, 190])
@@ -61,25 +62,29 @@ test('the receiver badges go by rows of six under the mode and the filter, as wi
   expect(receiver[6]).toMatchObject({left: receiver[0].left, top: receiver[0].top + 26})
 })
 
-test('on a narrow display the frequency takes the whole width under the badges', () => {
-  const {frequency, mode, filter, receiver} = rects(400, {receiverCount: 3, showFilter: true})
-  expect(frequency.width).toBe(360)
-  expect(frequency.top).toBe(mode.top + mode.height + 8)
-  expect(filter).toMatchObject({left: mode.left + 72 + 8, top: mode.top, width: 110})
-  expect(receiver.map((badge) => badge.left - receiver[0].left)).toEqual([0, 38, 76])
+test('on a narrow display the receiver badges have one row at the top, and the frequency takes the whole width under it', () => {
+  const {root, frequency, receiver} = rects(400, {receiverCount: 6})
+  expect(frequency).toMatchObject({left: root.left + 12, width: 360})
+  expect(receiver.map(({top}) => top)).toEqual(Array(6).fill(root.top + 12))
+  expect(receiver.map((badge) => badge.left - frequency.left)).toEqual([0, 45, 90, 135, 180, 225])
+  expect(receiver[0]).toMatchObject({width: 41, height: 26})
+  expect(frequency.top).toBe(receiver[0].top + 26 + 8)
 })
 
-test('without a filter its room is given back', () => {
-  const {mode, receiver} = rects(400, {receiverCount: 3, showFilter: false})
-  expect(receiver[0].left).toBe(mode.left + 72 + 8)
+test('on a narrow display the mode and the filter leave the room of the band, beside which they go', () => {
+  const {mode, filter, frequency, modeBesideBand} = rects(360, {})
+  expect(modeBesideBand).toBe(true)
+  expect(mode).toMatchObject({left: frequency.left + 64 + 8, width: 72, height: 26})
+  expect(filter).toMatchObject({left: mode.left + 72 + 8, width: 110, height: 26})
+  expect(rects(800, {}).modeBesideBand).toBe(false)
 })
 
 test('the layout changes at 600 px', () => {
-  expect(rects(599, {receiverCount: 0, showFilter: true}).mode.width).toBe(72)
-  expect(rects(600, {receiverCount: 0, showFilter: true}).mode.width).toBe(110)
+  expect(rects(599, {receiverCount: 0}).mode.width).toBe(72)
+  expect(rects(600, {receiverCount: 0}).mode.width).toBe(110)
 })
 
-const everything = {receiverCount: 6, showFilter: true, showTransmit: true, transmitCount: 4}
+const everything = {receiverCount: 6, showTransmit: true, transmitCount: 4}
 
 test('on a wide display TX is as wide as the mode and two badges high, with the settings two by two beside it', () => {
   const {mode, filter, receiver, tx, transmit} = rects(800, everything)
@@ -95,19 +100,22 @@ test('without receiver badges TX goes right under the filter', () => {
   expect(tx!.top).toBe(filter.top + 26 + 8)
 })
 
-test('on a narrow display the transmit badges have their own row, TX first and wider', () => {
-  const {mode, receiver, tx, transmit, frequency} = rects(360, everything)
-  expect(tx).toMatchObject({left: mode.left, width: 72, height: 26})
-  expect(tx!.top).toBe(receiver[0].top + 26 + 8)
-  expect(transmit.map(({top}) => top)).toEqual(Array(4).fill(tx!.top))
-  expect(transmit[0]).toMatchObject({left: tx!.left + 72 + 8, width: 34})
-  expect(frequency.top).toBe(tx!.top + 26 + 8)
+test('on a narrow display the badges go on two rows, with TX two by two at their left', () => {
+  const {root, receiver, tx, transmit, frequency} = rects(360, everything)
+  expect(tx).toEqual({left: root.left + 12, top: root.top + 12, width: 36 * 2 + 4, height: 26 * 2 + 4})
+  expect(receiver.map(({left}) => left - tx!.left)).toEqual([84, 124, 164, 204, 244, 284])
+  expect(receiver.map(({top}) => top)).toEqual(Array(6).fill(tx!.top))
+  // The same columns for both rows
+  expect(transmit.map(({left, width}) => [left, width])).toEqual(receiver.slice(0, 4).map(({left, width}) => [left, width]))
+  expect(transmit.map(({top}) => top)).toEqual(Array(4).fill(tx!.top + 30))
+  expect(receiver[5].left + receiver[5].width).toBe(frequency.left + frequency.width)
+  expect(frequency.top).toBe(tx!.top + 56 + 8)
 })
 
-test.each([360, 599, 600, 1200])('at %i px nothing overlaps nor leaves the display', (width) => {
-  const {root, frequency, mode, filter, receiver, tx, transmit} = rects(width, everything, 600)
-  const parts: Rect[] = [frequency, mode, filter, ...receiver, tx!, ...transmit]
-  expect(parts).toHaveLength(14)
+test.each([320, 360, 599, 600, 1200])('at %i px nothing overlaps nor leaves the display', (width) => {
+  const {root, frequency, mode, filter, receiver, tx, transmit, modeBesideBand} = rects(width, everything, 600)
+  // Beside the band, the mode and the filter have their height from the drawing: see the tests of the display
+  const parts: Rect[] = [frequency, ...(modeBesideBand ? [] : [mode, filter]), ...receiver, tx!, ...transmit]
   for (const part of parts) {
     expect(part.left).toBeGreaterThanOrEqual(root.left)
     expect(part.top).toBeGreaterThanOrEqual(root.top)

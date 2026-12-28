@@ -22,7 +22,7 @@ import {usePreferencesStore} from '@/stores/preferences'
 import {useTransmitStore} from '@/stores/transmit'
 import tokens from '@ham-qsp/qsp-style/tokens.json'
 import {loadYoga, type Yoga} from 'yoga-layout/load'
-import {freeLayout, layoutDisplay} from '@/rig/displayLayout'
+import {BAND_BADGE_WIDTH, freeLayout, layoutDisplay} from '@/rig/displayLayout'
 import {absoluteRect, hitTest, type HitBox, type Rect, widened} from '@/rig/displayHitTest'
 import {
   barReach,
@@ -199,7 +199,6 @@ watch(spokenState, (state, before) => {
 
 const displayFont = tokens.font.mono
 /** The badge of the band, under the digits of the frequency. */
-const BAND_BADGE_WIDTH = 64
 const BAND_BADGE_HEIGHT = 22
 const BAND_BADGE_GAP = 8
 
@@ -247,7 +246,6 @@ function drawDisplay() {
 
   const displayLayout = layoutDisplay(yoga, cssWidth, cssHeight, {
     receiverCount: receiverControls.value.length,
-    showFilter: widths.value.length > 0,
     showTransmit: showTransmit.value,
     transmitCount: transmitControls.value.length,
   })
@@ -265,7 +263,10 @@ function drawDisplay() {
     if (vfoState.value != null) {
       const frequencyRect = absoluteRect(displayLayout.frequencyNode)
       const textBottom = drawDisplayFrequency(context, frequencyRect)
+      const bandTop = textBottom + BAND_BADGE_GAP
+      const besideBand = displayLayout.modeBesideBand
       const modeRect = absoluteRect(displayLayout.modeNode)
+      if (besideBand) modeRect.top = bandTop
       drawMode(context, modeRect)
       // The lowest thing drawn: the display is as high as its content
       let contentBottom = Math.max(textBottom, modeRect.top + modeRect.height)
@@ -274,7 +275,8 @@ function drawDisplay() {
       if (frequency.value !== '') {
         // Over the box of the frequency, which is taller than its digits: drawn after it, it is hit first
         const bandRect = {
-          left: frequencyRect.left, top: textBottom + BAND_BADGE_GAP, width: BAND_BADGE_WIDTH, height: BAND_BADGE_HEIGHT,
+          left: frequencyRect.left, top: bandTop, width: BAND_BADGE_WIDTH,
+          height: besideBand ? modeRect.height : BAND_BADGE_HEIGHT,
         }
         drawReceiverBadge(context, bandRect, {
           text: bandBadgeText(band.value),
@@ -292,6 +294,7 @@ function drawDisplay() {
       }
       if (widths.value.length > 0) {
         const filterRect = absoluteRect(displayLayout.filterNode)
+        if (besideBand) filterRect.top = bandTop
         drawFilter(context, filterRect)
         badges.filter = filterRect
         hitBoxes.push({id: 'filter', ...filterRect})

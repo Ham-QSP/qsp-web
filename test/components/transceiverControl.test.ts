@@ -492,7 +492,7 @@ describe('transmitting', () => {
     }
   })
 
-  test.each([360, 599, 600, 1200])('at %i px the badges do not overlap, the band included, and stay in the display', async (width) => {
+  test.each([320, 360, 599, 600, 1200])('at %i px the badges do not overlap, the band included, and stay in the display', async (width) => {
     layOut(width)
     await setUpTransmitter()
     const drawn = drawing.calls.slice(drawing.calls.map((call) => call.name).lastIndexOf('clearRect'))
@@ -515,6 +515,19 @@ describe('transmitting', () => {
       const apart = a.right <= b.left || b.right <= a.left || a.bottom <= b.top || b.bottom <= a.top
       expect(apart, `${JSON.stringify(a)} and ${JSON.stringify(b)}`).toBe(true)
     }))
+  })
+
+  test('on a phone the mode and the filter go beside the band, under the frequency', async () => {
+    layOut(360)
+    await setUpTransmitter()
+    const [digits, band, shownMode, filter] = ['7.100.000', '40m', 'LSB', '2.4 kHz'].map(place)
+    expect(band.y).toBeGreaterThan(digits.y + 40)
+    expect([shownMode.y, filter.y]).toEqual([band.y, band.y])
+    expect(band.x).toBeLessThan(shownMode.x)
+    expect(shownMode.x).toBeLessThan(filter.x)
+    tap('LSB')
+    await flushPromises()
+    expect(menu()?.textContent).toContain('CW')
   })
 
   test('the drawing follows the height of the display, even when the browser does not tell the change', async () => {
@@ -604,14 +617,14 @@ describe('transmitting', () => {
       return asked.length > 0
     }
 
-    // TX is 72 by 26 px, its neighbours 8 px away
+    // TX is 76 by 56 px, its neighbours 8 px away
     test('on a phone it takes the gaps around it, and no more', async () => {
       layOut(360)
       await setUpTransmitter()
-      expect(([[0, -20], [0, 20], [-43, 0], [43, 0]] as [number, number][]).map(presses)).toEqual([true, true, true, true])
-      expect(([[0, -22], [0, 22], [-45, 0], [45, 0]] as [number, number][]).map(presses)).toEqual([false, false, false, false])
+      expect(([[0, -35], [0, 35], [-45, 0], [45, 0]] as [number, number][]).map(presses)).toEqual([true, true, true, true])
+      expect(([[0, -37], [0, 37], [-47, 0], [47, 0]] as [number, number][]).map(presses)).toEqual([false, false, false, false])
       const drawn = drawing.calls.filter((call) => call.name === 'roundRect').map(({args}) => args.slice(2, 4))
-      expect(drawn).toContainEqual([72, 26])
+      expect(drawn).toContainEqual([74, 54])
       // The neighbours keep their own
       fire('pointermove', on('PWR'))
       tap('NR')
