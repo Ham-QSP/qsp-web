@@ -169,6 +169,11 @@ watch(() => transmitSettings.value.levels.cmp, (value) => {
   if (value !== undefined && value > (transmitCapabilities.value?.levels.cmp?.min ?? 0)) lastCompressor = value
 }, {immediate: true})
 
+/** The microphone gain is applied in the browser: nothing goes to the rig. */
+const MIC_GAIN_RANGE = {min: MIC_GAIN_MIN_DB, max: MIC_GAIN_MAX_DB, step: 1}
+/** The gain within its range, from 0 to 1: 0 dB is the half. */
+const micGainRatio = computed(() => (preferencesStore.micGainDb - MIC_GAIN_MIN_DB) / (MIC_GAIN_MAX_DB - MIC_GAIN_MIN_DB))
+
 /** The time the TX badge is drawn for, moved on when its countdown changes. */
 const now = ref(Date.now())
 let badgeTimer: ReturnType<typeof setTimeout> | undefined
@@ -323,8 +328,8 @@ function drawDisplay() {
           drawReceiverBadge(context, rect, {
             text: control.toUpperCase(),
             active: tuning || isTransmitControlActive(control, capabilities, shownTransmitSettings.value),
-            ratio: transmitLevelRatio(control, capabilities, shownTransmitSettings.value),
-            segments: control === 'pwr' ? {hotColor: props.alertColor} : undefined,
+            ratio: control === 'mic' ? micGainRatio.value : transmitLevelRatio(control, capabilities, shownTransmitSettings.value),
+            segments: control === 'pwr' || control === 'mic' ? {hotColor: props.alertColor} : undefined,
             dimmed: tuning ? shownTransmitBadge.value.dimmed : longPress.held.value === control,
             color: tuning ? props.alertColor : props.warningColor,
             activeTextColor: props.backgroundColor,
@@ -752,9 +757,6 @@ function onReceiverLevel(control: ReceiverControl, value: number, final: boolean
   if (capability) slideLevel(control, capability, value, final, (level) => agentControlStore.setReceiverLevel(control, level))
 }
 
-/** The microphone gain is applied in the browser: nothing goes to the rig. */
-const MIC_GAIN_RANGE = {min: MIC_GAIN_MIN_DB, max: MIC_GAIN_MAX_DB, step: 1}
-
 function onTransmitLevel(control: TransmitControl, value: number, final: boolean) {
   if (control === 'mic') {
     preferencesStore.setMicGain(value)
@@ -882,7 +884,7 @@ watch(frequency, () => drawDisplay())
 watch([mode, band], () => drawDisplay())
 watch([filterText, widths], () => drawDisplay())
 watch([receiverControls, shownReceiverState, longPress.held], () => drawDisplay(), {deep: true})
-watch([shownTransmitBadge, showTransmit, transmitControls, shownTransmitSettings], () => drawDisplay(), {deep: true})
+watch([shownTransmitBadge, showTransmit, transmitControls, shownTransmitSettings, micGainRatio], () => drawDisplay(), {deep: true})
 </script>
 
 <template>

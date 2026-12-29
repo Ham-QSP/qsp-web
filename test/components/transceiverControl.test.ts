@@ -466,21 +466,32 @@ describe('transmitting', () => {
     expect(look('TUN')).toMatchObject({filled: true, color: AMBER})
   })
 
+  /** The segments lit in a badge, drawn right after its text. */
+  const litSegments = (name: string) => {
+    const calls = drawing.calls.slice(drawing.calls.findLastIndex((call) => call.name === 'fillText' && call.args[0] === name) + 1)
+    const segments = calls.slice(0, calls.findIndex((call) => call.name !== 'fillRect'))
+    return segments.filter((call) => call.fillStyle === AMBER && call.globalAlpha === 1).length
+  }
+
   test('PWR shows the power in segments, and follows it', async () => {
     await setUpTransmitter()
-    /** Those lit, drawn right after the text. */
-    const lit = () => {
-      const calls = drawing.calls.slice(drawing.calls.findLastIndex((call) => call.name === 'fillText' && call.args[0] === 'PWR') + 1)
-      const segments = calls.slice(0, calls.findIndex((call) => call.name !== 'fillRect'))
-      return segments.filter((call) => call.fillStyle === AMBER && call.globalAlpha === 1).length
-    }
-    expect(lit()).toBe(0)
+    expect(litSegments('PWR')).toBe(0)
     store.transmitSettings.levels.pwr = 0.3
     await nextTick()
-    expect(lit()).toBe(3)
+    expect(litSegments('PWR')).toBe(3)
     store.transmitSettings.levels.pwr = 1
     await nextTick()
-    expect(lit()).toBe(10)
+    expect(litSegments('PWR')).toBe(10)
+  })
+
+  test('MIC shows its gain in segments, half of them at 0 dB, and follows it', async () => {
+    await setUpTransmitter()
+    expect(litSegments('MIC')).toBe(5)
+    for (const [gain, lit] of [[20, 10], [8, 7], [-12, 2], [-20, 0]]) {
+      usePreferencesStore().setMicGain(gain)
+      await nextTick()
+      expect(litSegments('MIC')).toBe(lit)
+    }
   })
 
   test('the red comes from the agent only: outlined after the press, filled once confirmed', async () => {
