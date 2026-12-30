@@ -31,6 +31,10 @@ import tokens from '@ham-qsp/qsp-style/tokens.json'
 
 // https://vuetifyjs.com/en/introduction/why-vuetify/#feature-guides
 export default createVuetify({
+  defaults: {
+    // By default the track has the opacity of the borders: opaque here, it would hide the progress
+    VProgressLinear: {bgOpacity: 0.15},
+  },
   theme: {
     defaultTheme: 'qspDark',
     themes: {

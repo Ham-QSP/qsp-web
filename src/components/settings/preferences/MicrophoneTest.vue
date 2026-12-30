@@ -117,6 +117,7 @@ onBeforeUnmount(stop)
       class="microphone-level flex-grow-1"
       style="min-width: 8rem"
       aria-label="Microphone level"
+      color="primary"
       :model-value="level"
       height="10"
       rounded
