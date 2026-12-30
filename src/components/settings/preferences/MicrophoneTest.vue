@@ -15,6 +15,7 @@
     along with this program.  If not, see <https://www.gnu.org/licenses/>.
 -->
 <script setup lang="ts">
+import {microphoneLevelPercent} from '@/preferences/microphoneLevel'
 import {microphoneFailure, runAudioContext} from '@/rig/microphone'
 import {usePreferencesStore} from '@/stores/preferences'
 
@@ -25,8 +26,6 @@ import {usePreferencesStore} from '@/stores/preferences'
 const preferencesStore = usePreferencesStore()
 
 const LEVEL_INTERVAL_MS = 50
-// A voice rarely goes above this RMS: it fills the bar.
-const FULL_SCALE_RMS = 0.5
 
 const running = ref(false)
 const level = ref(0)
@@ -82,8 +81,7 @@ async function start() {
     const samples = new Float32Array(analyser.fftSize)
     timer = setInterval(() => {
       analyser.getFloatTimeDomainData(samples)
-      const rms = Math.sqrt(samples.reduce((sum, v) => sum + v * v, 0) / samples.length)
-      level.value = Math.min(100, Math.round(rms / FULL_SCALE_RMS * 100))
+      level.value = microphoneLevelPercent(samples)
     }, LEVEL_INTERVAL_MS)
   } catch (e) {
     if (mine !== generation) return
