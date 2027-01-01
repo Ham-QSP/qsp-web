@@ -43,7 +43,7 @@
     "npm-run-all2": "^9",
     "pinia": "^3.0",
     "sass": "2.3",
-    "sass-embedded": "^1.108",
+    "sass-embedded": "^2.3",
     "typescript": "~6.0",
     "unplugin-auto-import": "^0.17",
     "unplugin-vue-components": "^32.1.0",
