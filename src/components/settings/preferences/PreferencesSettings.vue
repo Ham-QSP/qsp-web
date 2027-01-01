@@ -17,14 +17,23 @@
 <script setup lang="ts">
 import {storeToRefs} from 'pinia'
 import {usePreferencesStore} from '@/stores/preferences'
-import {outputLabel} from '@/preferences/audioOutputChoice'
+import {deviceLabel} from '@/preferences/audioDeviceChoice'
+import MicrophoneTest from '@/components/settings/preferences/MicrophoneTest.vue'
 
 const preferencesStore = usePreferencesStore()
-const {presentOutputs, activeOutputId, knownOutputs, labelsAvailable, permissionDenied, sinkSupported} = storeToRefs(preferencesStore)
+const {
+  presentOutputs, activeOutputId, knownOutputs, presentInputs, activeInputId, knownInputs,
+  labelsAvailable, permissionDenied, sinkSupported,
+} = storeToRefs(preferencesStore)
 
 const outputItems = computed(() => [
   {title: 'System default', value: ''},
-  ...presentOutputs.value.map(output => ({title: outputLabel(output, knownOutputs.value), value: output.deviceId})),
+  ...presentOutputs.value.map(output => ({title: deviceLabel(output, knownOutputs.value), value: output.deviceId})),
+])
+
+const inputItems = computed(() => [
+  {title: 'System default', value: ''},
+  ...presentInputs.value.map(input => ({title: deviceLabel(input, knownInputs.value), value: input.deviceId})),
 ])
 
 onMounted(() => preferencesStore.refreshDevices())
@@ -41,7 +50,7 @@ onMounted(() => preferencesStore.refreshDevices())
       text="This browser does not allow choosing the audio output."
     />
     <v-alert
-      v-else-if="!labelsAvailable"
+      v-if="!labelsAvailable"
       class="mb-4"
       type="info"
       variant="tonal"
@@ -68,5 +77,12 @@ onMounted(() => preferencesStore.refreshDevices())
       :disabled="!sinkSupported"
       @update:model-value="preferencesStore.chooseOutput($event)"
     />
+    <v-select
+      label="Microphone"
+      :items="inputItems"
+      :model-value="activeInputId"
+      @update:model-value="preferencesStore.chooseInput($event)"
+    />
+    <MicrophoneTest />
   </v-card-text>
 </template>

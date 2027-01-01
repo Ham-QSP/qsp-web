@@ -15,7 +15,7 @@
     along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-import type {StationRole} from './Station'
+import {roleTitle, type StationRole} from './Station'
 
 export type InvitationKind = 'EMAIL' | 'LINK'
 
@@ -120,6 +120,5 @@ export function invitationSummary(invitation: Invitation): string {
 
 /** One line for an invitation waiting for the user: « F4XYZ as Member, from F4ABC ». */
 export function pendingLabel(invitation: InvitationDetail): string {
-  const role = invitation.role === 'OWNER' ? 'Owner' : 'Member'
-  return `${invitation.stationQrz} as ${role}, from ${invitation.createdBy}`
+  return `${invitation.stationQrz} as ${roleTitle(invitation.role)}, from ${invitation.createdBy}`
 }

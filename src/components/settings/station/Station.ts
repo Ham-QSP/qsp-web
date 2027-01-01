@@ -17,7 +17,18 @@
 
 import type {InjectionKey, Ref} from 'vue'
 
-export type StationRole = 'OWNER' | 'MEMBER'
+export type StationRole = 'OWNER' | 'TRANSMITTER' | 'MEMBER'
+
+/** The roles to choose from, the most powerful first. */
+export const ROLE_CHOICES: { title: string, value: StationRole }[] = [
+  {title: 'Owner', value: 'OWNER'},
+  {title: 'Transmitter', value: 'TRANSMITTER'},
+  {title: 'Member', value: 'MEMBER'},
+]
+
+export function roleTitle(role: StationRole): string {
+  return ROLE_CHOICES.find((choice) => choice.value === role)?.title ?? role
+}
 
 export interface Station {
   id: string

@@ -276,3 +276,23 @@ test('another station is loaded anew', async () => {
   await flushPromises()
   expect(stations.getStationGrants).toHaveBeenLastCalledWith('s2')
 })
+
+test('the three roles are offered for a grant and for a new user', async () => {
+  const {wrapper} = await open()
+  const titles = (select: { props: (name: string) => unknown }) => (select.props('items') as {title: string}[]).map((item) => item.title)
+  const selects = wrapper.findAllComponents(VSelect)
+  expect(selects.map(titles)).toEqual(selects.map(() => ['Owner', 'Transmitter', 'Member']))
+})
+
+test('a transmitter is shown as such', async () => {
+  vi.mocked(stations.getStationGrants).mockResolvedValue([owner, {...member, role: 'TRANSMITTER'}])
+  station.value = {id: 's1', role: 'MEMBER'} as Station
+  await open()
+  expect(text()).toContain('Transmitter')
+})
+
+test('an invitation for a transmitter says so', async () => {
+  vi.mocked(stations.getInvitations).mockResolvedValue([{...link, role: 'TRANSMITTER'}])
+  await open()
+  expect(text()).toContain('By link · Transmitter · expires')
+})

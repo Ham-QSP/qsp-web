@@ -288,10 +288,10 @@
     "@eslint/core" "^0.17.0"
     levn "^0.4.1"
 
-"@ham-qsp/proto-files@^0.4.0":
-  version "0.4.0"
-  resolved "https://npm.pkg.github.com/download/@ham-qsp/proto-files/0.4.0/2976b83e143808002bee011e932410d8aadec511#2976b83e143808002bee011e932410d8aadec511"
-  integrity sha512-cYpuweOHWd/KrujiP1amwk8GC7/96AVfLmCRktT8xNEmSYs7Z5JJ0mktcgJOpRqsqN/s+d4Xz98G8Kfd6V1Z2A==
+"@ham-qsp/proto-files@1.0.0-rc1":
+  version "1.0.0-rc1"
+  resolved "https://npm.pkg.github.com/download/@ham-qsp/proto-files/1.0.0-rc1/4727cc0eb92b68749f07f070efb04b03c7b8cd00#4727cc0eb92b68749f07f070efb04b03c7b8cd00"
+  integrity sha512-PJbKiZkFCAiPNKB3X5U9ii0Xlql3/E3Y2IXx6zoEkXU+HMfPwdkBhTtV/J4jJwMMKGWqQmTAJaSPAMgJVcZjlg==
   dependencies:
     "@bufbuild/protobuf" "^2.2.3"
 

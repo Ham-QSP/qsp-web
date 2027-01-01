@@ -24,6 +24,8 @@ import InvitationWizard from '@/components/settings/station/InvitationWizard.vue
 import {type Invitation, invitationSummary} from '@/components/settings/station/Invitation'
 import {
   canManageStation,
+  ROLE_CHOICES,
+  roleTitle,
   type StationGrant,
   type StationRole,
   stationErrorText,
@@ -38,11 +40,6 @@ const usersStore = useUsersStore()
 
 const station = inject(stationKey, ref(null))
 const canManage = computed(() => canManageStation(station.value))
-
-const roles: { title: string, value: StationRole }[] = [
-  {title: 'Owner', value: 'OWNER'},
-  {title: 'Member', value: 'MEMBER'},
-]
 
 const grants = ref<StationGrant[]>([])
 const loading = ref(false)
@@ -272,7 +269,7 @@ watch(canManage, () => loadInvitations().catch((error) => (errorMessage.value = 
               density="compact"
               variant="outlined"
               hide-details
-              :items="roles"
+              :items="ROLE_CHOICES"
               :model-value="grant.role"
               :disabled="saving || isLastOwner(grant)"
               :title="isLastOwner(grant) ? 'The station needs at least one owner' : undefined"
@@ -292,7 +289,7 @@ watch(canManage, () => loadInvitations().catch((error) => (errorMessage.value = 
             v-else
             size="small"
           >
-            {{ grant.role === 'OWNER' ? 'Owner' : 'Member' }}
+            {{ roleTitle(grant.role) }}
           </v-chip>
         </template>
       </v-list-item>
@@ -343,7 +340,7 @@ watch(canManage, () => loadInvitations().catch((error) => (errorMessage.value = 
           :key="invitation.id"
           :prepend-icon="invitation.kind === 'EMAIL' ? 'mdi-email-outline' : 'mdi-link-variant'"
           :title="invitationSummary(invitation)"
-          :subtitle="`${invitation.kind === 'EMAIL' ? 'By email' : 'By link'} · ${invitation.role === 'OWNER' ? 'Owner' : 'Member'} · expires ${expiry(invitation)}`"
+          :subtitle="`${invitation.kind === 'EMAIL' ? 'By email' : 'By link'} · ${roleTitle(invitation.role)} · expires ${expiry(invitation)}`"
         >
           <template #append>
             <v-btn
@@ -433,7 +430,7 @@ watch(canManage, () => loadInvitations().catch((error) => (errorMessage.value = 
             v-model="newRole"
             class="mt-2"
             label="Role"
-            :items="roles"
+            :items="ROLE_CHOICES"
           />
         </v-card-text>
         <v-card-actions>
@@ -482,5 +479,5 @@ watch(canManage, () => loadInvitations().catch((error) => (errorMessage.value = 
 
 <style scoped lang="sass">
 .role-select
-  width: 140px
+  width: 160px
 </style>

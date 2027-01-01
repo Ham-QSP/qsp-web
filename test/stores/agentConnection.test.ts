@@ -16,12 +16,14 @@
  */
 
 import {afterEach, beforeEach, expect, test, vi} from 'vitest'
-import {AgentSubsystem, SubsystemState} from '@ham-qsp/proto-files'
+import {AgentSubsystem, RigTransmitAction, SubsystemState} from '@ham-qsp/proto-files'
 import {TRANSCEIVER_ANSWER_TIMEOUT_MS, useAgentConnectionStore} from '@/stores/AgentConnection'
 import {useAgentControlStore} from '@/stores/agentControl'
+import {useTransmitStore} from '@/stores/transmit'
 import type {AgentSessionDetail} from '@/components/agent/Signaling'
 import {useTestPinia} from '../support/app'
-import {agentBytes, transceiverBytes} from '../support/agent'
+import {agentBytes, fakeDataChannel, transceiverBytes} from '../support/agent'
+import {installFakeMicrophone, installFakeWorker} from '../support/microphone'
 import {installFakeWebRtc} from '../support/webrtc'
 
 const agent = {id: 'session-1', name: 'Shack'} as AgentSessionDetail
@@ -234,6 +236,67 @@ test('disconnecting closes everything', () => {
   expect(store.agentConnectionState).toMatchObject({
     state: 'NOT_CONNECTED', agent: null, progress: {audioFlowing: false, audioErrorDismissed: false},
   })
+})
+
+/** Connected to the agent, and on the air with the microphone. */
+async function transmitThroughAgent() {
+  const browser = installFakeMicrophone()
+  const {workers} = installFakeWorker()
+  store.connectToAgent(agent)
+  const pc = connection()
+  const {channel, last} = fakeDataChannel()
+  // What was sent, and whether the connection was still open then
+  const orders: {action: unknown, closed: boolean}[] = []
+  const {send} = channel
+  channel.send = (message) => {
+    send.call(channel, message as never)
+    try {
+      orders.push({action: last().value.action, closed: pc.closed})
+    } catch { /* the hello */ }
+  }
+  Object.assign(channel, {onclose: pc.dataChannel.onclose})
+  const control = useAgentControlStore()
+  control.registerDataChannel(channel)
+  control.transceiverCapabilities = {transmit: {allowed: true}} as never
+  useTransmitStore().press()
+  await vi.waitFor(() => expect(orders).toEqual([{action: RigTransmitAction.START, closed: false}]))
+  return {pc, orders, browser, workers}
+}
+
+const stopped = {action: RigTransmitAction.STOP, closed: false}
+
+test('the voice goes through the connection', async () => {
+  const {pc, browser} = await transmitThroughAgent()
+  expect(pc.sender.track).toBe(browser.contexts[0].sent)
+})
+
+test('disconnecting stops the transmission first', async () => {
+  const {pc, orders, browser, workers} = await transmitThroughAgent()
+  store.disconnectFromAgent()
+  expect(orders.slice(1)).toEqual([stopped])
+  expect(pc.closed).toBe(true)
+  expect(browser.tracks[0].readyState).toBe('ended')
+  expect(workers[0].terminated).toBe(true)
+  expect(store.audioSender).toBeNull()
+})
+
+test('a transceiver in error stops the transmission before the connection is closed', async () => {
+  const {pc, orders, browser} = await transmitThroughAgent()
+  pc.dataChannel.onmessage!({data: transceiverError()} as MessageEvent)
+  await vi.waitFor(() => expect(pc.closed).toBe(true))
+  expect(orders.slice(1)).toEqual([stopped])
+  expect(browser.tracks[0].readyState).toBe('ended')
+})
+
+test.each([
+  ['disconnected', 'live', false],
+  ['failed', 'ended', true],
+] as const)('a connection that becomes %s stops the transmission', async (state, microphone, terminated) => {
+  const {pc, orders, browser, workers} = await transmitThroughAgent()
+  pc.becomes(state)
+  expect(orders.slice(1)).toEqual([stopped])
+  expect(workers[0].terminated).toBe(terminated)
+  expect(browser.tracks[0].readyState).toBe(microphone)
 })
 
 test('the online agents and the server description are read', async () => {

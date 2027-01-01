@@ -17,14 +17,16 @@
 
 import {defineStore} from 'pinia'
 import {
-  DEFAULT_OUTPUT_ID,
-  type KnownOutput,
-  mergeKnownOutputs,
+  DEFAULT_DEVICE_ID,
+  type KnownDevice,
+  MIC_GAIN_MAX_DB,
+  MIC_GAIN_MIN_DB,
+  mergeKnownDevices,
   parseStoredPreferences,
-  pickOutput,
-  presentOutputs,
+  pickDevice,
+  presentDevices,
   recordChoice,
-} from '@/preferences/audioOutputChoice'
+} from '@/preferences/audioDeviceChoice'
 
 const STORAGE_KEY = 'qsp:preferences'
 
@@ -36,10 +38,16 @@ let refreshGeneration = 0
 
 export const usePreferencesStore = defineStore('preferences', {
   state: () => ({
-    knownOutputs: [] as KnownOutput[],
+    knownOutputs: [] as KnownDevice[],
     outputHistory: [] as string[],
-    presentOutputs: [] as KnownOutput[],
-    activeOutputId: DEFAULT_OUTPUT_ID,
+    presentOutputs: [] as KnownDevice[],
+    activeOutputId: DEFAULT_DEVICE_ID,
+    knownInputs: [] as KnownDevice[],
+    inputHistory: [] as string[],
+    presentInputs: [] as KnownDevice[],
+    activeInputId: DEFAULT_DEVICE_ID,
+    // Gain applied by QSP to the voice before it is sent, in dB.
+    micGainDb: 0,
     labelsAvailable: false,
     permissionDenied: false,
     // Outputs that failed in setSinkId: skipped by the pick until the next devicechange or user choice.
@@ -54,6 +62,9 @@ export const usePreferencesStore = defineStore('preferences', {
         const stored = parseStoredPreferences(localStorage.getItem(STORAGE_KEY))
         this.knownOutputs = stored.knownOutputs
         this.outputHistory = stored.outputHistory
+        this.knownInputs = stored.knownInputs
+        this.inputHistory = stored.inputHistory
+        this.micGainDb = stored.micGainDb
       } catch (e) {
         console.warn('Preferences could not be read', e)
       }
@@ -69,13 +80,17 @@ export const usePreferencesStore = defineStore('preferences', {
           version: 1,
           knownOutputs: this.knownOutputs,
           outputHistory: this.outputHistory,
+          knownInputs: this.knownInputs,
+          inputHistory: this.inputHistory,
+          micGainDb: this.micGainDb,
         }))
       } catch (e) {
         console.warn('Preferences could not be saved', e)
       }
     },
     recompute() {
-      this.activeOutputId = pickOutput(this.outputHistory, this.presentOutputs.map(o => o.deviceId), this.failedOutputIds)
+      this.activeOutputId = pickDevice(this.outputHistory, this.presentOutputs.map(o => o.deviceId), this.failedOutputIds)
+      this.activeInputId = pickDevice(this.inputHistory, this.presentInputs.map(i => i.deviceId))
     },
     async refreshDevices(): Promise<void> {
       if (!navigator.mediaDevices) return
@@ -83,9 +98,11 @@ export const usePreferencesStore = defineStore('preferences', {
         const generation = ++refreshGeneration
         const devices = await navigator.mediaDevices.enumerateDevices()
         if (generation !== refreshGeneration) return
-        this.presentOutputs = presentOutputs(devices)
-        this.labelsAvailable = this.presentOutputs.some(o => o.label !== '')
-        this.knownOutputs = mergeKnownOutputs(this.knownOutputs, this.presentOutputs)
+        this.presentOutputs = presentDevices(devices, 'audiooutput')
+        this.presentInputs = presentDevices(devices, 'audioinput')
+        this.labelsAvailable = [...this.presentOutputs, ...this.presentInputs].some(d => d.label !== '')
+        this.knownOutputs = mergeKnownDevices(this.knownOutputs, this.presentOutputs)
+        this.knownInputs = mergeKnownDevices(this.knownInputs, this.presentInputs)
         this.save()
         this.recompute()
         await this.applyToAll()
@@ -99,6 +116,25 @@ export const usePreferencesStore = defineStore('preferences', {
       this.save()
       this.recompute()
       await this.applyToAll()
+    },
+    async chooseInput(deviceId: string): Promise<void> {
+      this.inputHistory = recordChoice(this.inputHistory, deviceId)
+      this.save()
+      this.recompute()
+    },
+    setMicGain(db: number): void {
+      this.micGainDb = Number.isNaN(db) ? 0 : Math.min(MIC_GAIN_MAX_DB, Math.max(MIC_GAIN_MIN_DB, db))
+      this.save()
+    },
+    /**
+     * Constraints to open the microphone with. The voice goes to a radio: no processing that would
+     * shape it. The id is the one picked among the present microphones, so an absent choice falls
+     * back to the next one of the history, then to the system default, which names no device.
+     */
+    microphoneConstraints(): MediaTrackConstraints {
+      const constraints: MediaTrackConstraints = {echoCancellation: false, noiseSuppression: false, autoGainControl: false}
+      if (this.activeInputId !== DEFAULT_DEVICE_ID) constraints.deviceId = {exact: this.activeInputId}
+      return constraints
     },
     async requestDevicePermission(): Promise<void> {
       if (!navigator.mediaDevices) return
@@ -122,15 +158,15 @@ export const usePreferencesStore = defineStore('preferences', {
       } catch (e) {
         console.warn('Audio output ' + outputId + ' could not be used, falling back to the default', e)
         try {
-          await el.setSinkId(DEFAULT_OUTPUT_ID)
+          await el.setSinkId(DEFAULT_DEVICE_ID)
         } catch (e2) {
           console.warn('Default audio output could not be used', e2)
         }
         // The dropdown must show the output in use. The failed id is remembered and skipped by the
         // pick until the next devicechange or user choice, so the refresh below cannot loop on it.
-        if (outputId !== DEFAULT_OUTPUT_ID && this.activeOutputId === outputId) {
+        if (outputId !== DEFAULT_DEVICE_ID && this.activeOutputId === outputId) {
           this.failedOutputIds = [...this.failedOutputIds, outputId]
-          this.activeOutputId = DEFAULT_OUTPUT_ID
+          this.activeOutputId = DEFAULT_DEVICE_ID
           void this.refreshDevices()
         }
       }

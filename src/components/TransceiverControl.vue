@@ -18,10 +18,12 @@
 <script setup lang="ts">
 import {storeToRefs} from 'pinia'
 import {useAgentControlStore, type VfoMode} from '@/stores/agentControl'
+import {usePreferencesStore} from '@/stores/preferences'
+import {useTransmitStore} from '@/stores/transmit'
 import tokens from '@ham-qsp/qsp-style/tokens.json'
 import {loadYoga, type Yoga} from 'yoga-layout/load'
 import {freeLayout, layoutDisplay} from '@/rig/displayLayout'
-import {absoluteRect, hitTest, type HitBox, type Rect} from '@/rig/displayHitTest'
+import {absoluteRect, hitTest, type HitBox, type Rect, widened} from '@/rig/displayHitTest'
 import {
   barReach,
   type BarReach,
@@ -38,7 +40,24 @@ import {
 import FrequencySlider from '@/components/rig/FrequencySlider.vue'
 import FilterIcon from '@/components/rig/FilterIcon.vue'
 import ReceiverControlMenu from '@/components/rig/ReceiverControlMenu.vue'
-import {drawReceiverBadge} from '@/rig/receiverBadge'
+import TransmitControlMenu from '@/components/rig/TransmitControlMenu.vue'
+import {DIMMED_ALPHA, drawReceiverBadge} from '@/rig/receiverBadge'
+import {useLongPress} from '@/rig/longPress'
+import {usePttKey} from '@/rig/pttKey'
+import {nextBadgeChange, transmitBadge} from '@/rig/transmitBadge'
+import {
+  availableTransmitControls,
+  hasTransmitSwitch,
+  isOnTheAir,
+  isTransmitControlActive,
+  TRANSMIT_CONTROLS,
+  type TransmitControl,
+  type TransmitLevel,
+  transmitLevelRatio,
+  type TransmitSettings,
+  transmitToggle,
+} from '@/rig/transmitControls'
+import {MIC_GAIN_MAX_DB, MIC_GAIN_MIN_DB} from '@/preferences/audioDeviceChoice'
 import {
   availableControls,
   badgeText,
@@ -48,6 +67,7 @@ import {
   hasLevel,
   hasSwitch,
   isActive,
+  type LevelCapability,
   levelRatio,
   NO_RECEIVER_CAPABILITIES,
   RECEIVER_CONTROLS,
@@ -72,6 +92,8 @@ const props = withDefaults(defineProps<{
   warningColor?: string
   /** The axes of a drag on the frequency: one locked by the first move, or both at once. */
   dragAxisMode?: DragAxisMode
+  /** Something covers the display: the space bar does not transmit. */
+  covered?: boolean
 }>(), {
   backgroundColor: tokens.color.background,
   primaryTextColor: tokens.color.text,
@@ -85,7 +107,9 @@ const props = withDefaults(defineProps<{
 
 const canvas = ref<HTMLCanvasElement | null>(null)
 const agentControlStore = useAgentControlStore()
-const {vfoState, transceiverCapabilities, receiverState} = storeToRefs(agentControlStore)
+const {vfoState, transceiverCapabilities, receiverState, transmitStatus, transmitSettings} = storeToRefs(agentControlStore)
+const transmitStore = useTransmitStore()
+const preferencesStore = usePreferencesStore()
 /** The frequency of a drag under way: shown in place of the one of the agent, which comes back late. */
 const dragFrequency = ref<number | null>(null)
 const frequency = computed(() => {
@@ -108,9 +132,9 @@ const filterText = computed(() => filterWidth.value === null ? 'FIL' : formatFil
 const receiverCapabilities = computed(() => transceiverCapabilities.value?.receiver ?? NO_RECEIVER_CAPABILITIES)
 const receiverControls = computed(() => availableControls(receiverCapabilities.value))
 /** A level being set with the slider of a menu: shown in place of the one of the agent, which comes back late. */
-const adjusting = ref<{control: ReceiverControl, value: number} | null>(null)
+const adjusting = ref<{control: ReceiverControl | TransmitLevel, value: number} | null>(null)
 const shownReceiverState = computed<ReceiverState>(() => {
-  if (adjusting.value === null) return receiverState.value
+  if (adjusting.value === null || !isReceiverControl(adjusting.value.control)) return receiverState.value
   return {
     ...receiverState.value,
     levels: {...receiverState.value.levels, [adjusting.value.control]: adjusting.value.value},
@@ -123,21 +147,76 @@ watch(() => ({...receiverState.value.levels}), (levels) => {
     if (rememberedLevel(control, receiverCapabilities.value, value)) lastLevels[control] = value
   }
 }, {immediate: true})
+
+/** What the agent offers for transmitting; null when the rig cannot, or with an agent that knows nothing of it. */
+const transmitCapabilities = computed(() => transceiverCapabilities.value?.transmit ?? null)
+/** The transmit settings this client may change: none for a simple member. */
+const transmitControls = computed(() => availableTransmitControls(transmitCapabilities.value))
+const canTransmit = computed(() => transmitCapabilities.value?.allowed === true)
+const onTheAir = computed(() => isOnTheAir(transmitStatus.value))
+/** A simple member sees TX only while somebody is on the air. */
+const showTransmit = computed(() => transmitCapabilities.value !== null && (canTransmit.value || onTheAir.value))
+const shownTransmitSettings = computed<TransmitSettings>(() => {
+  if (adjusting.value === null || isReceiverControl(adjusting.value.control)) return transmitSettings.value
+  return {
+    ...transmitSettings.value,
+    levels: {...transmitSettings.value.levels, [adjusting.value.control]: adjusting.value.value},
+  }
+})
+/** The last level of the compressor above its lowest one, to come back to with a tap when the rig has no switch. */
+let lastCompressor: number | undefined
+watch(() => transmitSettings.value.levels.cmp, (value) => {
+  if (value !== undefined && value > (transmitCapabilities.value?.levels.cmp?.min ?? 0)) lastCompressor = value
+}, {immediate: true})
+
+/** The microphone gain is applied in the browser: nothing goes to the rig. */
+const MIC_GAIN_RANGE = {min: MIC_GAIN_MIN_DB, max: MIC_GAIN_MAX_DB, step: 1}
+/** The gain within its range, from 0 to 1: 0 dB is the half. */
+const micGainRatio = computed(() => (preferencesStore.micGainDb - MIC_GAIN_MIN_DB) / (MIC_GAIN_MAX_DB - MIC_GAIN_MIN_DB))
+
+/** The time the TX badge is drawn for, moved on when its countdown changes. */
+const now = ref(Date.now())
+let badgeTimer: ReturnType<typeof setTimeout> | undefined
+function refreshTransmitBadge() {
+  clearTimeout(badgeTimer)
+  now.value = Date.now()
+  const change = nextBadgeChange(transmitStatus.value, transmitCapabilities.value, now.value, transmitStore.stateUnknown)
+  if (change !== null) badgeTimer = setTimeout(refreshTransmitBadge, change)
+}
+watch([transmitStatus, transmitCapabilities, () => transmitStore.stateUnknown], refreshTransmitBadge, {immediate: true})
+/** From the state of the agent only, never from the gesture: the badge says what the rig does. */
+const shownTransmitBadge = computed(
+  () => transmitBadge(transmitStatus.value, transmitCapabilities.value, now.value, transmitStore.stateUnknown))
+
+/** The same for a screen reader, which sees nothing of the canvas; null when the rig cannot transmit. */
+const spokenState = computed(() => {
+  if (transmitCapabilities.value === null) return null
+  const {activity, own} = transmitStatus.value
+  if (activity === 'receive') return 'Receiving'
+  if (!own) return 'Somebody else is on the air'
+  return activity === 'tune' ? 'Tuning' : 'On the air'
+})
+/** Only the changes are said, not the state found at the start. */
+const announcement = ref('')
+watch(spokenState, (state, before) => {
+  announcement.value = state === null || before === null ? '' : state
+})
+
 const displayFont = tokens.font.mono
-/** The badge of the band, under the digits of the frequency. */
-const BAND_BADGE_WIDTH = 64
-const BAND_BADGE_HEIGHT = 22
+/** Between the digits of the frequency and the badge of the band, under them. */
 const BAND_BADGE_GAP = 8
 
 let resizeObserver: ResizeObserver | null = null
 let yoga: Yoga | null = null
 
+/** The badges a tap switches, and whose menu opens on a long press, but for the antenna tuner: see holdBadge. */
+type ControlPart = ReceiverControl | TransmitControl
+/** The badges that open a menu, and their rectangles as last drawn: a badge not shown has none. */
+type BadgePart = 'mode' | 'filter' | 'band' | ControlPart
 /** The clickable parts of the display. */
-type DisplayPart = 'mode' | 'frequency' | 'filter' | 'band' | ReceiverControl
+type DisplayPart = 'frequency' | 'tx' | BadgePart
 /** The clickable parts, as last drawn. */
 let hitBoxes: HitBox<DisplayPart>[] = []
-/** The badges that open a menu, and their rectangles as last drawn: a badge not shown has none. */
-type BadgePart = 'mode' | 'filter' | 'band' | ReceiverControl
 let badges: Partial<Record<BadgePart, Rect>> = {}
 
 function drawDisplay() {
@@ -171,7 +250,8 @@ function drawDisplay() {
 
   const displayLayout = layoutDisplay(yoga, cssWidth, cssHeight, {
     receiverCount: receiverControls.value.length,
-    showFilter: widths.value.length > 0,
+    showTransmit: showTransmit.value,
+    transmitCount: transmitControls.value.length,
   })
 
   try {
@@ -187,32 +267,26 @@ function drawDisplay() {
     if (vfoState.value != null) {
       const frequencyRect = absoluteRect(displayLayout.frequencyNode)
       const textBottom = drawDisplayFrequency(context, frequencyRect)
+      const bandTop = textBottom + BAND_BADGE_GAP
+      const besideBand = displayLayout.modeBesideBand
       const modeRect = absoluteRect(displayLayout.modeNode)
-      drawMode(context, modeRect)
+      if (besideBand) modeRect.top = bandTop
+      drawMainBadge(context, modeRect, mode.value, true)
       // The lowest thing drawn: the display is as high as its content
       let contentBottom = Math.max(textBottom, modeRect.top + modeRect.height)
       hitBoxes = [{id: 'frequency', ...frequencyRect}, {id: 'mode', ...modeRect}]
       badges.mode = modeRect
       if (frequency.value !== '') {
         // Over the box of the frequency, which is taller than its digits: drawn after it, it is hit first
-        const bandRect = {
-          left: frequencyRect.left, top: textBottom + BAND_BADGE_GAP, width: BAND_BADGE_WIDTH, height: BAND_BADGE_HEIGHT,
-        }
-        drawReceiverBadge(context, bandRect, {
-          text: bandBadgeText(band.value),
-          active: band.value !== null,
-          ratio: null,
-          pressed: false,
-          color: props.highlightColor,
-          activeTextColor: props.highlightTextColor,
-          fontFamily: displayFont,
-        })
+        const bandRect = {left: frequencyRect.left, top: bandTop, width: modeRect.width, height: modeRect.height}
+        drawMainBadge(context, bandRect, bandBadgeText(band.value), band.value !== null)
         badges.band = bandRect
         hitBoxes.push({id: 'band', ...bandRect})
         contentBottom = Math.max(contentBottom, bandRect.top + bandRect.height)
       }
       if (widths.value.length > 0) {
         const filterRect = absoluteRect(displayLayout.filterNode)
+        if (besideBand) filterRect.top = bandTop
         drawFilter(context, filterRect)
         badges.filter = filterRect
         hitBoxes.push({id: 'filter', ...filterRect})
@@ -224,7 +298,7 @@ function drawDisplay() {
           text: badgeText(control, receiverCapabilities.value, shownReceiverState.value),
           active: isActive(control, receiverCapabilities.value, shownReceiverState.value),
           ratio: !showsLevelBar(control) ? null : levelRatio(control, receiverCapabilities.value, shownReceiverState.value),
-          pressed: pressedBadge.value === control,
+          dimmed: longPress.held.value === control,
           color: props.highlightColor,
           activeTextColor: props.highlightTextColor,
           fontFamily: displayFont,
@@ -233,6 +307,40 @@ function drawDisplay() {
         hitBoxes.push({id: control, ...rect})
         contentBottom = Math.max(contentBottom, rect.top + rect.height)
       })
+      if (displayLayout.transmitNode !== null) {
+        const rect = absoluteRect(displayLayout.transmitNode)
+        const {text, filled, dimmed} = shownTransmitBadge.value
+        drawReceiverBadge(context, rect, {
+          text, active: filled, dimmed, ratio: null,
+          color: props.alertColor, activeTextColor: props.backgroundColor, dimmedTextColor: props.primaryTextColor,
+          fontFamily: displayFont,
+        })
+        hitBoxes.push({id: 'tx', ...widened(rect, displayLayout.transmitReach)})
+        contentBottom = Math.max(contentBottom, rect.top + rect.height)
+      }
+      const capabilities = transmitCapabilities.value
+      if (capabilities !== null) {
+        displayLayout.transmitNodes.forEach((node, index) => {
+          const control = transmitControls.value[index]
+          const rect = absoluteRect(node)
+          // The rig transmits for the tuner: red as TX, from the state of the agent only
+          const tuning = control === 'tun' && transmitStatus.value.activity === 'tune'
+          drawReceiverBadge(context, rect, {
+            text: control.toUpperCase(),
+            active: tuning || isTransmitControlActive(control, capabilities, shownTransmitSettings.value),
+            ratio: control === 'mic' ? micGainRatio.value : transmitLevelRatio(control, capabilities, shownTransmitSettings.value),
+            segments: control === 'pwr' || control === 'mic' ? {hotColor: props.alertColor} : undefined,
+            dimmed: tuning ? shownTransmitBadge.value.dimmed : longPress.held.value === control,
+            color: tuning ? props.alertColor : props.warningColor,
+            activeTextColor: props.backgroundColor,
+            dimmedTextColor: tuning ? props.primaryTextColor : undefined,
+            fontFamily: displayFont,
+          })
+          badges[control] = rect
+          hitBoxes.push({id: control, ...rect})
+          contentBottom = Math.max(contentBottom, rect.top + rect.height)
+        })
+      }
       fitHeight(contentBottom + displayLayout.inset)
     }
   } finally {
@@ -259,16 +367,19 @@ function estimateFontHeightForWidth(
   return Math.max(1, Math.floor(baseFontHeight * width / measuredWidth))
 }
 
-/** The frequency across the width of its box, at its top. Returns the bottom of the digits. */
+/** The frequency across the width of its box, at its top, dimmed while it cannot change. Returns the bottom of the digits. */
 function drawDisplayFrequency(context: CanvasRenderingContext2D, layout: Rect): number {
   const fontHeight = estimateFontHeightForWidth(context, layout.width, frequency.value, displayFont)
 
+  context.save()
+  if (onTheAir.value) context.globalAlpha = DIMMED_ALPHA
   context.font = `${fontHeight}px ${displayFont}`
   context.textAlign = 'left'
   context.textBaseline = 'top'
   context.fillStyle = props.primaryTextColor
   const digits = context.measureText(frequency.value).actualBoundingBoxDescent || fontHeight
   context.fillText(frequency.value, layout.left, layout.top)
+  context.restore()
   return layout.top + digits
 }
 
@@ -286,25 +397,30 @@ function fitHeight(height: number) {
   const wanted = Math.ceil(height)
   if (displayHeight.value === null || Math.abs(displayHeight.value - wanted) >= 1) displayHeight.value = wanted
 }
-function drawMode(context: CanvasRenderingContext2D, modeLayout: Rect) {
-  const modeLeft = modeLayout.left
-  const modeTop = modeLayout.top
+// Without waiting for the ResizeObserver: it says nothing of a height that changes and comes back within a frame, and
+// the last drawing would stay stretched
+watch(displayHeight, () => drawDisplay(), {flush: 'post'})
 
-  context.fillStyle = props.highlightColor
-  context.beginPath()
-  context.roundRect(modeLeft, modeTop, modeLayout.width, modeLayout.height, 5)
-  context.fill()
-  context.font = `bold 16px ${displayFont}`
-  context.textAlign = 'center'
-  context.textBaseline = 'middle'
-  context.fillStyle = props.highlightTextColor
-  context.fillText(mode.value, modeLeft + modeLayout.width / 2, modeTop + modeLayout.height / 2)
+/** The mode, and the band which looks the same: dimmed while they cannot change, but for their text. */
+function drawMainBadge(context: CanvasRenderingContext2D, layout: Rect, text: string, active: boolean) {
+  drawReceiverBadge(context, layout, {
+    text,
+    active,
+    ratio: null,
+    dimmed: onTheAir.value,
+    color: props.highlightColor,
+    activeTextColor: props.highlightTextColor,
+    dimmedTextColor: props.primaryTextColor,
+    fontFamily: displayFont,
+    fontSize: 16,
+  })
 }
 
 function drawFilter(context: CanvasRenderingContext2D, layout: Rect) {
   drawFilterBadge(context, layout, {
     text: filterText.value,
     ratio: filterShapeRatio(filterWidth.value, widths.value),
+    dimmed: onTheAir.value,
     color: props.highlightColor,
     fontFamily: displayFont,
   })
@@ -354,12 +470,22 @@ const sliderSpeed = computed(() => {
 })
 
 function onPointerDown(event: PointerEvent) {
-  const part = partAt(event)
-  if (isReceiverControl(part)) {
-    startLongPress(event, part)
+  if (transmitPointer !== null) {
+    // The pointer that holds TX is pressed again: its release was lost. Another one is a second finger, ignored
+    if (event.pointerId === transmitPointer) interruptTransmit()
     return
   }
-  if (part !== 'frequency' || drag !== null || vfoState.value === null) return
+  pressedTransmit = false
+  const part = partAt(event)
+  if (part === 'tx') {
+    pressTransmit(event)
+    return
+  }
+  if (isControl(part)) {
+    longPress.down(event, part)
+    return
+  }
+  if (part !== 'frequency' || drag !== null || vfoState.value === null || onTheAir.value) return
   if (event.pointerType === 'mouse' && event.button !== 0) return
 
   event.preventDefault()
@@ -386,9 +512,9 @@ function onPointerDown(event: PointerEvent) {
 }
 
 function onPointerMove(event: PointerEvent) {
-  if (longPress !== null && event.pointerId === longPress.pointerId && !longPress.fired) {
-    if (Math.hypot(event.clientX - longPress.x, event.clientY - longPress.y) > LONG_PRESS_SLOP) cancelLongPress()
-  }
+  longPress.move(event)
+  // With another button still pressed, a mouse tells the release of the main one with a move
+  if (event.pointerType === 'mouse' && event.button === 0 && (event.buttons & 1) === 0) releaseTransmit(event)
   if (drag !== null) {
     if (event.pointerId !== drag.pointerId) return
     drag.pointerX = event.clientX
@@ -399,99 +525,114 @@ function onPointerMove(event: PointerEvent) {
   hovered.value = partAt(event)
 }
 
+function onPointerLeave(event: PointerEvent) {
+  hovered.value = null
+  // The release of a mouse outside the display is not told: the press must not become a long one
+  longPress.move(event)
+}
+
 function onPointerUp(event: PointerEvent) {
   if (drag !== null && event.pointerId === drag.pointerId) endDrag()
-  if (longPress !== null && event.pointerId === longPress.pointerId) releaseLongPress()
+  longPress.up(event)
+  releaseTransmit(event)
 }
 
 /**
  * A touch is captured by the display at its press, and released after the release: that must not end the press on a
- * badge, whose click comes next. Only a drag on the frequency ends there.
+ * badge, whose click comes next. Only a drag on the frequency, and a press on TX without its release, end there.
  */
 function onLostPointerCapture(event: PointerEvent) {
   if (drag !== null && event.pointerId === drag.pointerId) endDrag()
+  if (event.pointerId === transmitPointer) interruptTransmit()
 }
 
 function onPointerCancel(event: PointerEvent) {
   if (drag !== null && event.pointerId === drag.pointerId) endDrag()
-  if (longPress !== null && event.pointerId === longPress.pointerId) {
-    releaseLongPress()
-    longPress = null
+  longPress.cancel(event)
+  if (event.pointerId === transmitPointer) interruptTransmit()
+}
+
+/** The pointer that holds TX, until its release; null when none does. */
+let transmitPointer: number | null = null
+/** The last press was on TX: the click that follows it is not for the part under the pointer. */
+let pressedTransmit = false
+
+/** The press goes to the transmit store, which knows whether this client may transmit. */
+function pressTransmit(event: PointerEvent) {
+  if (event.button !== 0) return
+  // A second finger, or a click with Ctrl (a right click on a Mac), never starts, but must be able to stop
+  if (!event.isPrimary || event.ctrlKey || drag !== null) {
+    if (!transmitStore.stop()) return
+    event.preventDefault()
+    pressedTransmit = true
+    return
   }
+  event.preventDefault()
+  // The release then comes here wherever the pointer is
+  canvas.value!.setPointerCapture(event.pointerId)
+  pttKey.forget()
+  transmitPointer = event.pointerId
+  pressedTransmit = true
+  transmitStore.press()
 }
 
-/** A press on a badge of the receiver: a tap switches it, a long press opens its menu. */
-const LONG_PRESS_DELAY = 600
-/** A press that moves farther than this is no longer a tap nor a long press. */
-const LONG_PRESS_SLOP = 10
-
-interface LongPress {
-  part: ReceiverControl
-  pointerId: number
-  x: number
-  y: number
-  timer: ReturnType<typeof setTimeout> | null
-  /** The menu opened: the click that follows the release must not switch the control. */
-  fired: boolean
-  /** The press moved away: neither a tap nor a long press. */
-  cancelled: boolean
+function releaseTransmit(event: PointerEvent) {
+  if (event.pointerId !== transmitPointer) return
+  transmitPointer = null
+  transmitStore.release()
 }
 
-let longPress: LongPress | null = null
-/** The badge held long enough to open its menu, drawn lighter as feedback. */
-const pressedBadge = ref<ReceiverControl | null>(null)
-/**
- * Until when the context menu of the browser is held back: a long touch press fires one, and the menu of the badge,
- * already open, would take it for a click outside it, and close.
- */
-let holdContextMenuUntil = 0
+/** The release of TX may never come: the store stops what was only held. */
+function interruptTransmit() {
+  if (transmitPointer === null) return
+  transmitPointer = null
+  transmitStore.cancel()
+}
+
+/** The space bar does as the TX badge. The last of the two pressed is the one whose release counts. */
+const pttKey = usePttKey({
+  enabled: () => !props.covered && (canTransmit.value || transmitStatus.value.own),
+  press: () => {
+    // As for the badge, a drag on the frequency lets it stop only
+    if (drag !== null) {
+      transmitStore.stop()
+      return false
+    }
+    transmitPointer = null
+    transmitStore.press()
+    return true
+  },
+  release: () => transmitStore.release(),
+  interrupt: () => transmitStore.cancel(),
+})
+
+function onWindowBlur() {
+  interruptTransmit()
+  pttKey.interrupt()
+}
+
+function onVisibilityChange() {
+  if (document.visibilityState === 'hidden') onWindowBlur()
+}
+
+const longPress = useLongPress<ControlPart>(openBadgeMenu, holdBadge)
+
+/** A long press on the antenna tuner starts a tuning when the rig can; on another badge it opens the menu. */
+function holdBadge(control: ControlPart) {
+  if (control !== 'tun' || transmitCapabilities.value?.tune !== true) openBadgeMenu(control)
+  else if (!onTheAir.value) transmitStore.tune()
+}
 
 function isReceiverControl(part: DisplayPart | null): part is ReceiverControl {
   return part !== null && (RECEIVER_CONTROLS as readonly string[]).includes(part)
 }
 
-function startLongPress(event: PointerEvent, part: ReceiverControl) {
-  holdContextMenuUntil = Infinity
-  // A right click opens the menu at once
-  if (event.pointerType === 'mouse' && event.button === 2) {
-    longPress = {part, pointerId: event.pointerId, x: event.clientX, y: event.clientY, timer: null, fired: true, cancelled: false}
-    openBadgeMenu(part)
-    return
-  }
-  if (event.pointerType === 'mouse' && event.button !== 0) return
-  const press: LongPress = {
-    part, pointerId: event.pointerId, x: event.clientX, y: event.clientY, timer: null, fired: false, cancelled: false,
-  }
-  press.timer = setTimeout(() => {
-    press.timer = null
-    press.fired = true
-    pressedBadge.value = press.part
-    navigator.vibrate?.(15)
-    openBadgeMenu(press.part)
-  }, LONG_PRESS_DELAY)
-  longPress = press
+function isTransmitControl(part: DisplayPart | null): part is TransmitControl {
+  return part !== null && (TRANSMIT_CONTROLS as readonly string[]).includes(part)
 }
 
-function cancelLongPress() {
-  if (longPress === null) return
-  if (longPress.timer !== null) clearTimeout(longPress.timer)
-  longPress.timer = null
-  longPress.cancelled = true
-}
-
-/** The release of a press on a badge: the click that follows decides between a tap and the end of a long press. */
-function releaseLongPress() {
-  if (longPress?.timer != null) clearTimeout(longPress.timer)
-  if (longPress) longPress.timer = null
-  pressedBadge.value = null
-  holdContextMenuUntil = performance.now() + 500
-}
-
-function onWindowContextMenu(event: Event) {
-  if (performance.now() < holdContextMenuUntil) {
-    event.preventDefault()
-    event.stopPropagation()
-  }
+function isControl(part: DisplayPart | null): part is ControlPart {
+  return isReceiverControl(part) || isTransmitControl(part)
 }
 
 /**
@@ -517,14 +658,19 @@ function onDragFrame(now: number) {
   drag.frame = requestAnimationFrame(onDragFrame)
 }
 
-/** Stops the drag: the last frequency goes to the agent, and the display follows the agent again. */
+/**
+ * Stops the drag: the last frequency goes to the agent, and the display follows the agent again. Once the rig is on the
+ * air it is too late for another frequency: the one of the agent shows.
+ */
 function endDrag() {
   if (drag === null) return
   cancelAnimationFrame(drag.frame)
-  const last = drag.throttle.flush()
-  if (last !== null) agentControlStore.setFrequency(last)
-  // Shown until the agent tells its own frequency, so that the display does not jump back
-  if (vfoState.value !== null) vfoState.value.frequency = drag.frequency
+  if (!onTheAir.value) {
+    const last = drag.throttle.flush()
+    if (last !== null) agentControlStore.setFrequency(last)
+    // Shown until the agent tells its own frequency, so that the display does not jump back
+    if (vfoState.value !== null) vfoState.value.frequency = drag.frequency
+  }
   if (canvas.value?.hasPointerCapture(drag.pointerId)) canvas.value.releasePointerCapture(drag.pointerId)
   drag = null
   dragFrequency.value = null
@@ -551,14 +697,19 @@ const modeChoices = ref<string[]>([])
  * that click for a click outside it, and close.
  */
 function onClick(event: MouseEvent) {
-  const part = partAt(event)
-  const press = longPress
-  longPress = null
-  if (isReceiverControl(part)) {
-    if (press !== null && press.part === part && !press.fired && !press.cancelled) toggleReceiverControl(part)
+  if (pressedTransmit) {
+    pressedTransmit = false
     return
   }
-  if (part === 'mode' || part === 'filter' || part === 'band') openBadgeMenu(part)
+  const part = partAt(event)
+  if (isControl(part)) {
+    if (!longPress.tapped(part)) return
+    if (isReceiverControl(part)) toggleReceiverControl(part)
+    else tapTransmitControl(part)
+    return
+  }
+  longPress.tapped(null)
+  if ((part === 'mode' || part === 'filter' || part === 'band') && !onTheAir.value) openBadgeMenu(part)
 }
 
 function toggleReceiverControl(control: ReceiverControl) {
@@ -568,25 +719,74 @@ function toggleReceiverControl(control: ReceiverControl) {
   else agentControlStore.setReceiverLevel(command.control, command.value)
 }
 
+function tapTransmitControl(control: TransmitControl) {
+  if (transmitCapabilities.value === null) return
+  const command = transmitToggle(control, transmitCapabilities.value, transmitSettings.value, lastCompressor)
+  if (command === null) openBadgeMenu(control)
+  else if (command.kind === 'function') agentControlStore.setTransmitFunction(command.control, command.enabled)
+  else agentControlStore.setTransmitLevel(command.control, command.value)
+}
+
 /** At most one level per interval goes to the agent while the slider moves: the rig is set at each one. */
 const LEVEL_SEND_INTERVAL = 100
 let levelThrottle = createSendThrottle<number>(LEVEL_SEND_INTERVAL)
 
-function onReceiverLevel(control: ReceiverControl, value: number, final: boolean) {
-  const capability = receiverCapabilities.value.levels[control]
-  if (!capability) return
+/** A level of the rig while its slider moves, then at its release (final). */
+function slideLevel(
+  control: ReceiverControl | TransmitLevel,
+  capability: LevelCapability,
+  value: number,
+  final: boolean,
+  send: (value: number) => void,
+) {
   const snapped = snapLevel(value, capability)
   if (final) {
     levelThrottle.flush()
-    agentControlStore.setReceiverLevel(control, snapped)
+    send(snapped)
     adjusting.value = null
     levelThrottle = createSendThrottle<number>(LEVEL_SEND_INTERVAL)
     return
   }
   adjusting.value = {control, value: snapped}
   const toSend = levelThrottle.offer(snapped, performance.now())
-  if (toSend !== null) agentControlStore.setReceiverLevel(control, toSend)
+  if (toSend !== null) send(toSend)
 }
+
+function onReceiverLevel(control: ReceiverControl, value: number, final: boolean) {
+  const capability = receiverCapabilities.value.levels[control]
+  if (capability) slideLevel(control, capability, value, final, (level) => agentControlStore.setReceiverLevel(control, level))
+}
+
+function onTransmitLevel(control: TransmitControl, value: number, final: boolean) {
+  if (control === 'mic') {
+    preferencesStore.setMicGain(value)
+    return
+  }
+  if (control === 'tun') return
+  const capability = transmitCapabilities.value?.levels[control]
+  if (capability) slideLevel(control, capability, value, final, (level) => agentControlStore.setTransmitLevel(control, level))
+}
+
+function onTransmitSwitch(control: TransmitControl, enabled: boolean) {
+  if (control === 'cmp' || control === 'tun') agentControlStore.setTransmitFunction(control, enabled)
+}
+
+/** What the menu of a transmit setting shows; null for another menu. */
+const transmitMenu = computed(() => {
+  const control = shownMenu.value
+  const capabilities = transmitCapabilities.value
+  if (!isTransmitControl(control) || capabilities === null) return null
+  const range = control === 'pwr' || control === 'cmp' ? capabilities.levels[control] : undefined
+  return {
+    control,
+    switchable: hasTransmitSwitch(control, capabilities),
+    active: isTransmitControlActive(control, capabilities, shownTransmitSettings.value),
+    level: control === 'mic' ? MIC_GAIN_RANGE : range?.settable ? range : undefined,
+    value: control === 'mic' ? preferencesStore.micGainDb : control === 'tun' ? undefined : shownTransmitSettings.value.levels[control],
+    tunable: control === 'tun' && capabilities.tune,
+    onTheAir: onTheAir.value,
+  }
+})
 
 function onReceiverSwitch(control: ReceiverControl, enabled: boolean) {
   if (control === 'nr' || control === 'nb') agentControlStore.setReceiverFunction(control, enabled)
@@ -610,7 +810,10 @@ function onMenuToggle(open: boolean) {
   if (open) return
   openMenu.value = null
   // A slider left without its release: its last level goes out
-  if (adjusting.value !== null) onReceiverLevel(adjusting.value.control, adjusting.value.value, true)
+  if (adjusting.value === null) return
+  const {control, value} = adjusting.value
+  if (isReceiverControl(control)) onReceiverLevel(control, value, true)
+  else onTransmitLevel(control, value, true)
 }
 
 function selectMode(choice: string) {
@@ -628,12 +831,24 @@ function selectFilterWidth(width: number) {
   openMenu.value = null
 }
 
+// Somebody goes on the air: the frequency, the mode, the filter and the band can no longer change
+watch(onTheAir, (air) => {
+  if (!air) return
+  endDrag()
+  if (openMenu.value === 'mode' || openMenu.value === 'filter' || openMenu.value === 'band') openMenu.value = null
+})
+
 /** The cursor of the canvas: a drag on the frequency, a click on a badge. */
 const cursor = computed(() => {
   if (slider.value?.axis === 'vertical') return 'ns-resize'
   if (slider.value?.axis === 'horizontal') return 'ew-resize'
-  if (slider.value !== null || hovered.value === 'frequency') return 'move'
-  if (hovered.value === 'mode' || hovered.value === 'filter' || hovered.value === 'band' || isReceiverControl(hovered.value)) return 'pointer'
+  if (slider.value !== null) return 'move'
+  const part = hovered.value
+  if (part === 'frequency' || part === 'mode' || part === 'filter' || part === 'band') {
+    if (onTheAir.value) return 'not-allowed'
+    return part === 'frequency' ? 'move' : 'pointer'
+  }
+  if (isControl(part) || (part === 'tx' && canTransmit.value)) return 'pointer'
   return 'default'
 })
 
@@ -650,21 +865,26 @@ onMounted(async () => {
   drawDisplay()
 })
 
-// In the capture of the window, before the click outside of the menus, which listens on the document
-window.addEventListener('contextmenu', onWindowContextMenu, true)
+window.addEventListener('blur', onWindowBlur)
+document.addEventListener('visibilitychange', onVisibilityChange)
 
 onBeforeUnmount(() => {
   resizeObserver?.disconnect()
   endDrag()
-  if (longPress?.timer != null) clearTimeout(longPress.timer)
-  window.removeEventListener('contextmenu', onWindowContextMenu, true)
+  clearTimeout(badgeTimer)
+  window.removeEventListener('blur', onWindowBlur)
+  document.removeEventListener('visibilitychange', onVisibilityChange)
+  // Even a transmission that was only latched: nobody would see it any more
+  transmitPointer = null
+  transmitStore.stopNow()
 })
 
 watch(props, () => drawDisplay())
 watch(frequency, () => drawDisplay())
 watch([mode, band], () => drawDisplay())
 watch([filterText, widths], () => drawDisplay())
-watch([receiverControls, shownReceiverState, pressedBadge], () => drawDisplay(), {deep: true})
+watch([receiverControls, shownReceiverState, longPress.held], () => drawDisplay(), {deep: true})
+watch([shownTransmitBadge, showTransmit, transmitControls, shownTransmitSettings, micGainRatio], () => drawDisplay(), {deep: true})
 </script>
 
 <template>
@@ -677,10 +897,17 @@ watch([receiverControls, shownReceiverState, pressedBadge], () => drawDisplay(),
     @pointerup="onPointerUp"
     @pointercancel="onPointerCancel"
     @lostpointercapture="onLostPointerCapture"
-    @pointerleave="hovered = null"
+    @pointerleave="onPointerLeave"
     @click="onClick"
     @contextmenu.prevent
   />
+  <div
+    v-if="transmitCapabilities !== null"
+    class="d-sr-only"
+    role="status"
+  >
+    {{ announcement }}
+  </div>
   <FrequencySlider
     v-if="slider"
     v-bind="slider"
@@ -706,6 +933,13 @@ watch([receiverControls, shownReceiverState, pressedBadge], () => drawDisplay(),
       :value="shownReceiverState.levels[shownMenu]"
       @switch="(enabled) => shownMenu && onReceiverSwitch(shownMenu, enabled)"
       @level="(value, final) => shownMenu && onReceiverLevel(shownMenu, value, final)"
+    />
+    <TransmitControlMenu
+      v-else-if="transmitMenu"
+      v-bind="transmitMenu"
+      @switch="(enabled) => transmitMenu && onTransmitSwitch(transmitMenu.control, enabled)"
+      @level="(value, final) => transmitMenu && onTransmitLevel(transmitMenu.control, value, final)"
+      @tune="transmitStore.tune()"
     />
     <v-list
       v-else-if="shownMenu === 'pre' || shownMenu === 'att'"

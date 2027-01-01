@@ -26,6 +26,10 @@ import {
   RigLevelMessageSchema,
   RigFrequencyMessageSchema,
   RigModeMessageSchema,
+  RigTransmitCommandMessageSchema,
+  RigTransmitEnd,
+  type RigTransmitAction,
+  type RigTransmitStateMessage,
   RigVfoFlag,
   RigVfoOperation,
   RigVfoOperationMessageSchema,
@@ -43,6 +47,25 @@ import {
   type ReceiverFunction,
   type ReceiverState,
 } from "@/rig/receiverControls";
+import {
+  isOnTheAir,
+  isRefusal,
+  noTransmitSettings,
+  receiving,
+  type TransmitSettings,
+  type TransmitCapabilities,
+  type TransmitFunction,
+  type TransmitLevel,
+  type TransmitStatus,
+} from "@/rig/transmitControls";
+import {
+  activityOfState,
+  functionOfTransmitControl,
+  levelOfTransmitControl,
+  mapTransmitCapabilities,
+  transmitControlOfFunction,
+  transmitControlOfLevel,
+} from "@/rig/transmitProto";
 import {
   functionOfReceiverFunction,
   levelOfReceiverControl,
@@ -115,6 +138,8 @@ export interface TransceiverCapabilities {
   filters: ModeFilters[]
   /** Noise reduction, noise blanker, preamplifier, attenuator, RF gain and squelch. */
   receiver: ReceiverCapabilities
+  /** What the agent offers for transmitting; null when the rig has no PTT. */
+  transmit: TransmitCapabilities | null
 }
 
 function emptyReceiverState(): ReceiverState {
@@ -226,6 +251,7 @@ function mapTransceiverCapabilities(capabilities: RigCapabilitiesMessage): Trans
       .map(mapModeFilters)
       .filter((filters): filters is ModeFilters => filters !== null),
     receiver: mapReceiverCapabilities(capabilities),
+    transmit: mapTransmitCapabilities(capabilities),
   }
 }
 
@@ -255,6 +281,10 @@ export const useAgentControlStore = defineStore('agentControl', {
     /** Noise reduction, noise blanker and preamplifier, as the agent told them or as they were just set. */
     const receiverState = ref<ReceiverState>(emptyReceiverState())
     return {
+      /** Whether the rig is on the air, as the agent says it: never from what this client asked. */
+      transmitStatus: ref<TransmitStatus>(receiving()),
+      /** The transmit levels and functions, as the agent told them or as they were just set. */
+      transmitSettings: ref<TransmitSettings>(noTransmitSettings()),
       /** What the agent says of its subsystems, kept after the disconnection for its cause. */
       subsystems: ref<AgentSubsystems>(noSubsystems()),
       dataChannel: dataChannel,
@@ -273,6 +303,8 @@ export const useAgentControlStore = defineStore('agentControl', {
       this.transceiverCapabilities = null;
       this.receiverState = emptyReceiverState();
       this.subsystems = noSubsystems();
+      this.transmitStatus = receiving();
+      this.transmitSettings = noTransmitSettings();
 
       const helloMessage = create(AgentControlMessageSchema, {
         message: {
@@ -296,6 +328,8 @@ export const useAgentControlStore = defineStore('agentControl', {
       this.vfoState = null;
       this.transceiverCapabilities = null;
       this.receiverState = emptyReceiverState();
+      this.transmitStatus = receiving();
+      this.transmitSettings = noTransmitSettings();
     },
     async messageReceived(message: string | Blob | ArrayBuffer | Uint8Array) {
       if (typeof message === "string") {
@@ -336,13 +370,20 @@ export const useAgentControlStore = defineStore('agentControl', {
         else if (transceiverMessage.case === "levelMessage") {
           const control = receiverControlOfLevel(transceiverMessage.value.level);
           if (control) this.receiverState.levels[control] = transceiverMessage.value.value;
+          const transmitControl = transmitControlOfLevel(transceiverMessage.value.level);
+          if (transmitControl) this.transmitSettings.levels[transmitControl] = transceiverMessage.value.value;
         }
         else if (transceiverMessage.case === "functionMessage") {
           const control = receiverFunctionOfFunction(transceiverMessage.value.function);
           if (control) this.receiverState.functions[control] = transceiverMessage.value.enabled;
+          const transmitControl = transmitControlOfFunction(transceiverMessage.value.function);
+          if (transmitControl) this.transmitSettings.functions[transmitControl] = transceiverMessage.value.enabled;
         }
         else if (transceiverMessage.case === "filterMessage") {
           this.vfoState.filterWidth = transceiverMessage.value.widthHz;
+        }
+        else if (transceiverMessage.case === "transmitStateMessage") {
+          this.applyTransmitState(transceiverMessage.value);
         }
         else if (transceiverMessage.case === "rigCapabilitiesMessage") {
           this.transceiverCapabilities = mapTransceiverCapabilities(transceiverMessage.value);
@@ -354,7 +395,90 @@ export const useAgentControlStore = defineStore('agentControl', {
         protobufMessage.message.value.agentMessage,
       );
     },
+    applyTransmitState(message: RigTransmitStateMessage) {
+      // A refusal goes to the client that asked only: the rig is on the air as before.
+      if (isRefusal(message.end)) {
+        this.transmitStatus = {...this.transmitStatus, end: message.end};
+        return;
+      }
+
+      const activity = activityOfState(message.state);
+      if (activity === undefined) {
+        console.warn("Unsupported transmit state received:", message.state);
+        return;
+      }
+
+      const since = activity === "receive"
+        ? null
+        : this.transmitStatus.activity === activity ? this.transmitStatus.since : Date.now();
+      const end = message.end === RigTransmitEnd.UNSPECIFIED ? null : message.end;
+      this.transmitStatus = {activity, own: message.own, end, since};
+    },
+    /** Asks the agent to go on the air, to go on, or to stop. The state comes back from the agent. */
+    sendTransmit(action: RigTransmitAction) {
+      if (!isDataChannelReady(this.dataChannel, "transmit")) {
+        return;
+      }
+
+      const commandMessage = create(AgentControlMessageSchema, {
+        message: {
+          case: "transceiver",
+          value: {
+            transceiverMessage: {
+              case: "transmitCommandMessage",
+              value: create(RigTransmitCommandMessageSchema, {action}),
+            },
+          },
+        },
+      });
+
+      this.dataChannel.send(toBinary(AgentControlMessageSchema, commandMessage));
+    },
+    setTransmitLevel(control: TransmitLevel, value: number) {
+      if (!isDataChannelReady(this.dataChannel, "set transmit level")) {
+        return;
+      }
+
+      const levelMessage = create(AgentControlMessageSchema, {
+        message: {
+          case: "transceiver",
+          value: {
+            transceiverMessage: {
+              case: "levelMessage",
+              value: create(RigLevelMessageSchema, {vfoId: 0, level: levelOfTransmitControl(control), value}),
+            },
+          },
+        },
+      });
+
+      this.dataChannel.send(toBinary(AgentControlMessageSchema, levelMessage));
+      this.transmitSettings.levels[control] = value;
+    },
+    setTransmitFunction(control: TransmitFunction, enabled: boolean) {
+      if (!isDataChannelReady(this.dataChannel, "set transmit function")) {
+        return;
+      }
+
+      const functionMessage = create(AgentControlMessageSchema, {
+        message: {
+          case: "transceiver",
+          value: {
+            transceiverMessage: {
+              case: "functionMessage",
+              value: create(RigFunctionMessageSchema, {
+                vfoId: 0, function: functionOfTransmitControl(control), enabled,
+              }),
+            },
+          },
+        },
+      });
+
+      this.dataChannel.send(toBinary(AgentControlMessageSchema, functionMessage));
+      this.transmitSettings.functions[control] = enabled;
+    },
+    // While the rig is on the air, the agent refuses another frequency, mode, filter or band: none is sent nor shown
     setFrequency(frequency: number) {
+      if (isOnTheAir(this.transmitStatus)) return;
       if (!isDataChannelReady(this.dataChannel, "set frequency")) {
         return;
       }
@@ -379,6 +503,7 @@ export const useAgentControlStore = defineStore('agentControl', {
       this.dataChannel.send(toBinary(AgentControlMessageSchema, frequencyMessage));
     },
     setMode(mode: VfoMode) {
+      if (isOnTheAir(this.transmitStatus)) return;
       if (!isDataChannelReady(this.dataChannel, "set mode")) {
         return;
       }
@@ -407,6 +532,7 @@ export const useAgentControlStore = defineStore('agentControl', {
       }
     },
     setFilterWidth(width: number) {
+      if (isOnTheAir(this.transmitStatus)) return;
       if (!isDataChannelReady(this.dataChannel, "set filter width")) {
         return;
       }
@@ -473,6 +599,7 @@ export const useAgentControlStore = defineStore('agentControl', {
     },
     /** Asks the transceiver for a band: it goes back to where it was on it, as with its own band keys. */
     setBand(band: HamBand) {
+      if (isOnTheAir(this.transmitStatus)) return;
       if (!isDataChannelReady(this.dataChannel, "change band")) {
         return;
       }
@@ -498,6 +625,7 @@ export const useAgentControlStore = defineStore('agentControl', {
       this.sendVfoOperation(RigVfoOperation.BAND_DOWN)
     },
     sendVfoOperation(operation: RigVfoOperation) {
+      if (isOnTheAir(this.transmitStatus)) return;
       if (!isDataChannelReady(this.dataChannel, "change band")) {
         return;
       }
@@ -522,6 +650,7 @@ export const useAgentControlStore = defineStore('agentControl', {
       this.dataChannel.send(toBinary(AgentControlMessageSchema, vfoOperationMessage));
     },
     increaseFrequency(increment: number) {
+      if (isOnTheAir(this.transmitStatus)) return;
       if (this.vfoState === null) {
         console.warn("Cannot increase frequency: VFO state is undefined");
         return;

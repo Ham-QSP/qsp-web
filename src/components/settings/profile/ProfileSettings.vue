@@ -16,12 +16,15 @@
 -->
 
 <script setup lang="ts">
+import {ConnectionState} from '@/components/agent/Signaling'
+import {useAgentConnectionStore} from '@/stores/AgentConnection'
 import {useAuthentStore} from '@/stores/authent'
 import {useUsersStore} from '@/stores/users'
 import type {User} from '@/components/settings/admin/User'
 
 const authentStore = useAuthentStore()
 const usersStore = useUsersStore()
+const agentConnectionStore = useAgentConnectionStore()
 
 const currentUser = ref<User | null>(null)
 const currentPassword = ref('')
@@ -78,6 +81,14 @@ async function changePassword() {
   } finally {
     saving.value = false
   }
+}
+
+async function logOut() {
+  // First, while the agent can still be told to stop
+  if (agentConnectionStore.agentConnectionState.state !== ConnectionState.NOT_CONNECTED) {
+    agentConnectionStore.disconnectFromAgent()
+  }
+  await authentStore.logout()
 }
 
 onMounted(loadCurrentUser)
@@ -154,7 +165,7 @@ onMounted(loadCurrentUser)
         class="mt-4"
         color="error"
         variant="outlined"
-        @click="authentStore.logout()"
+        @click="logOut"
       >
         Log out
       </v-btn>

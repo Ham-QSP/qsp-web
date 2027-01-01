@@ -21,18 +21,23 @@ export interface CanvasCall {
   name: string
   args: unknown[]
   fillStyle: unknown
+  strokeStyle: unknown
   globalAlpha: number
+  font: unknown
 }
 
 /** A 2D context that draws nothing and notes each call, with the style it had then. */
 export function recordingContext(): {context: CanvasRenderingContext2D, calls: CanvasCall[]} {
   const calls: CanvasCall[] = []
   const state: Record<string, unknown> = {globalAlpha: 1}
+  const saved: Record<string, unknown>[] = []
   const context = new Proxy(state, {
     get(target, name: string) {
       if (name in target) return target[name]
       return (...args: unknown[]) => {
-        calls.push({name, args, fillStyle: target.fillStyle, globalAlpha: target.globalAlpha as number})
+        if (name === 'save') saved.push({...target})
+        if (name === 'restore') Object.assign(target, saved.pop())
+        calls.push({name, args, fillStyle: target.fillStyle, strokeStyle: target.strokeStyle, globalAlpha: target.globalAlpha as number, font: target.font})
         return name === 'measureText' ? {width: 100, actualBoundingBoxDescent: 40} : undefined
       }
     },

@@ -17,7 +17,18 @@
 
 <template>
   <div class="rig">
-    <TransceiverControl />
+    <TransceiverControl :covered="overlay !== null" />
+    <v-alert
+      v-if="notice"
+      :key="notice.id"
+      class="mx-4 mb-4"
+      type="warning"
+      variant="tonal"
+      closable
+      @click:close="notice = null"
+    >
+      {{ notice.text }}
+    </v-alert>
     <v-overlay
       :model-value="overlay !== null"
       contained
@@ -126,12 +137,14 @@
 
 <script lang="ts" setup>
   import {storeToRefs} from 'pinia'
-  import {useRouter} from 'vue-router'
+  import {onBeforeRouteLeave, useRouter} from 'vue-router'
   import {useAgentConnectionStore} from '@/stores/AgentConnection'
   import {useAgentControlStore} from '@/stores/agentControl'
   import {useAuthentStore} from '@/stores/authent'
   import {useOnlineAgentsStore} from '@/stores/onlineAgents'
   import {useStationsStore} from '@/stores/stations'
+  import {useTransmitStore} from '@/stores/transmit'
+  import {endMessage, isRefusal} from '@/rig/transmitControls'
   import {agentSettingsPage, isConnecting, rigOverlay, stepColor} from '@/rig/rigOverlay'
   import {type AgentSessionDetail, ConnectionState} from '@/components/agent/Signaling'
   import {SIGNED_OUT_REDIRECT} from '@/router/access'
@@ -140,7 +153,8 @@
 
   const agentConnectionStore = useAgentConnectionStore()
   const {agentConnectionState} = storeToRefs(agentConnectionStore)
-  const {transceiverCapabilities, subsystems} = storeToRefs(useAgentControlStore())
+  const agentControlStore = useAgentControlStore()
+  const {transceiverCapabilities, subsystems} = storeToRefs(agentControlStore)
   const onlineAgentsStore = useOnlineAgentsStore()
   const {agents} = storeToRefs(onlineAgentsStore)
 
@@ -176,6 +190,32 @@
   const connecting = computed(() => {
     return isConnecting(overlay.value, agentConnectionState.value.progress.audioErrorDismissed)
   })
+
+  // Why a transmission was refused or cut. Under the display, so that the TX badge does not move under the finger
+  const transmitStore = useTransmitStore()
+  const notice = ref<{id: number, text: string} | null>(null)
+  let lastNotice = 0
+  function notify(text: string | null) {
+    // A new id for each message: the same one again shows again, even when it was closed
+    notice.value = text === null ? null : {id: ++lastNotice, text}
+  }
+  // Not batched, so that the same message twice is seen twice
+  watch(() => transmitStore.error, notify, {flush: 'sync'})
+  watch(() => agentControlStore.transmitStatus, (status, before) => {
+    if (status.end === null) return
+    // The end of the transmission of another client is not for this one, but a refusal always is
+    const text = before.own || isRefusal(status.end) ? endMessage(status.end) : null
+    if (text !== null) notify(text)
+  }, {flush: 'sync'})
+  watch(() => agentControlStore.dataChannel, (channel) => {
+    if (channel !== null) notify(null)
+  })
+  // The connection card covers the TX badge: nothing latched must go on under it
+  watch(() => overlay.value !== null, (covered) => {
+    if (covered) transmitStore.stopNow()
+  })
+  // Before the next page, whose code may take time to come
+  onBeforeRouteLeave(() => transmitStore.stopNow())
 
   // Signing out on the page leaves it, as opening it signed out does
   const authentStore = useAuthentStore()

@@ -27,7 +27,7 @@ import {
   validateInvitationForm,
   durationHours,
 } from '@/components/settings/station/Invitation'
-import {stationErrorText, type StationRole} from '@/components/settings/station/Station'
+import {ROLE_CHOICES, stationErrorText} from '@/components/settings/station/Station'
 
 /** Invites someone to a station: by email, or by a link to share. */
 const props = defineProps<{ stationId: string }>()
@@ -35,11 +35,6 @@ const open = defineModel<boolean>({required: true})
 const emit = defineEmits<{ created: [invitation: Invitation] }>()
 
 const stationsStore = useStationsStore()
-
-const roles: { title: string, value: StationRole }[] = [
-  {title: 'Owner', value: 'OWNER'},
-  {title: 'Member', value: 'MEMBER'},
-]
 
 const step = ref(1)
 const form = ref<InvitationForm>(emptyInvitationForm('EMAIL'))
@@ -179,7 +174,7 @@ async function copy() {
           <v-select
             v-model="form.role"
             label="Role"
-            :items="roles"
+            :items="ROLE_CHOICES"
           />
           <p
             v-if="problem !== null && limits !== null"
