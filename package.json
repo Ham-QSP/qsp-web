@@ -42,7 +42,7 @@
     "happy-dom": "^21",
     "npm-run-all2": "^9",
     "pinia": "^3.0",
-    "sass": "1.108",
+    "sass": "2.3",
     "sass-embedded": "^1.108",
     "typescript": "~6.0",
     "unplugin-auto-import": "^0.17",
